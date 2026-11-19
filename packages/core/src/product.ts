@@ -1,0 +1,163 @@
+/**
+ * The product a deployment runs. BYO is a framework, not an app: everything that names the product
+ * (its brand, its key prefix, its headers, its environment variables), its authorization matrix and
+ * how its events reach agents is configured here, once per process, with `defineProduct`.
+ *
+ * A deployment is one product, so the configuration is process-wide, the way Next's config is. Apps
+ * call `defineProduct` in one module (conventionally `src/byo.ts`) that every server entry point
+ * imports; tests call it in their setup file.
+ */
+
+import { CORE_ACTIONS, type CoreAction, type PermissionMatrix, type PolicyRole } from "./lib/permissions";
+
+export interface EventRouting {
+  /** Every topic a webhook or stream may subscribe to ("tasks", "decisions", ...). */
+  topics: readonly string[];
+  /** Which topics an event belongs to. An event with none is logged but never delivered. */
+  topicsOf: (action: string) => readonly string[];
+  /**
+   * Entity types agents follow (`watches.entity_type`): acting on one makes the acting agent a
+   * watcher of it. Empty means the product has no watches: every listener hears its topics
+   * workspace-wide (NewsDelta's shared newsroom desk).
+   */
+  watchedEntityTypes: readonly string[];
+  /**
+   * The objects an event concerns, beyond the entity itself, each with the reason a watcher of it
+   * hears the event ("in_watched_goal"). The entity itself is added by the framework when watched.
+   */
+  related?: (event: RoutedEvent) => readonly { type: string; id: string; reason: string }[];
+  /**
+   * Reasons an agent hears an event whatever it watches: an answer to its own question
+   * ("asked_by_you"), a task handed to it by name ("handed_to_you"). `inTopics` says whether the
+   * event is in the listener's topics.
+   */
+  direct?: (event: RoutedEvent, agentId: string, inTopics: boolean) => readonly string[];
+  /**
+   * A watch reason that delivers every later change whatever the topics, mapped to the delivery
+   * reason ({ handoff: "handed_off_by_you" }).
+   */
+  stickyWatchReasons?: Readonly<Record<string, string>>;
+  /** Actions that end every watch on their entity ("memory.forgotten"). */
+  unwatchActions?: readonly string[];
+  /** The reason a scope "all" listener hears an event nothing else gave it. Default: ["workspace"]. */
+  scopeAllReasons?: (topics: readonly string[]) => readonly string[];
+  /** The scope a webhook gets when it registers without one. Default "related" with watches, else "all". */
+  defaultScope?: "related" | "all";
+  /**
+   * Titles of watched objects by id, for `list_watches`, and the check that a `watch` names one that
+   * exists in the tenant (a missing id is left out of the map). Required when anything is watchable.
+   */
+  describeWatched?: (ctx: import("./domain/context").Ctx, entityType: string, ids: readonly string[]) => Promise<ReadonlyMap<string, string>>;
+}
+
+/** The slice of an event that routing reads. */
+export interface RoutedEvent {
+  id: number;
+  action: string;
+  entityType: string;
+  entityId: string;
+  data: Record<string, unknown>;
+}
+
+export interface ProductConfig<A extends string = string> {
+  /** Display name, as people read it: "Phean", "NewsDelta". */
+  name: string;
+  /** Lowercase identifier: MCP server name, webhook payload type (`<id>.events`), key derivation salt. */
+  id: string;
+  version: string;
+  /** Prefix of fixed agent keys ("phn_", "ndx_"). Ends in an underscore. */
+  tokenPrefix: string;
+  /** Prefix of the product's HTTP headers ("Phean" gives Phean-Signature, Phean-Agent-Name, ...). */
+  headerPrefix: string;
+  /** Prefix of the product's environment variables ("PHEAN" gives PHEAN_WEBHOOK_KEY, ...). */
+  envPrefix: string;
+  /** What a tenant is called in messages agents and people read: "workspace", "newsroom". */
+  tenantNoun: string;
+  /** Every action the product authorizes, including the framework's `CORE_ACTIONS`. */
+  actions: readonly A[];
+  /** Which actions each role holds. Must include every role in `POLICY_ROLES`. */
+  permissions: PermissionMatrix<A>;
+  /** The action that lets an actor read the tenant ("workspace:read", "newsroom:read"). */
+  readAction: A;
+  /**
+   * The action that lets an agent call a tool that is not read-only. Read agents lack it, so their
+   * MCP server lists only read-only tools ("task:write" in Phean, "story:write" in NewsDelta).
+   */
+  writeAction: A;
+  /** Messages for refusals, by action, so an agent learns what to do instead. */
+  denials?: Partial<Record<A, string>>;
+  events: EventRouting;
+  /** In-app paths the framework links to. */
+  paths: ProductPaths;
+  /** The in-app path a webhook payload links an event to; the tenant's home when left out or null. */
+  eventPath?: (tenantSlug: string, event: { entityType: string; entityId: string; action: string }) => string | null;
+  /** Turns an id into the in-app path of the thing it names (by prefix), for `withUrls`. */
+  linkOf?: (tenantSlug: string, id: string) => string | null;
+}
+
+export interface ProductPaths {
+  /** The tenant's MCP endpoint; without a slug, the shared one. Default `/mcp` and `/mcp/w/<slug>`. */
+  mcp?: (slug?: string) => string;
+  /** The OAuth approval dialog. Default `/oauth/approve`. */
+  approve?: string;
+  /** Sign-in page. Default `/sign-in`. */
+  signIn?: string;
+  /** A tenant's home. Default `/w/<slug>`. */
+  tenant?: (slug: string) => string;
+}
+
+export interface Product<A extends string = string> extends ProductConfig<A> {
+  /** `Phean-Signature` */
+  signatureHeader: string;
+  /** `phean-agent-name` (lowercase, as Fetch's Headers reads it) */
+  agentNameHeader: string;
+  webhookIdHeader: string;
+  deliveryIdHeader: string;
+  /** Reads `<ENV_PREFIX>_<name>`. */
+  env: (name: string) => string | undefined;
+  paths: Required<ProductPaths>;
+}
+
+let current: Product | null = null;
+
+/**
+ * Configures the product for this process and returns it. Validates the matrix: every framework
+ * action must be known, and every role must be listed, so a typo fails at boot rather than as a
+ * silent denial.
+ */
+export function defineProduct<const A extends string>(config: ProductConfig<A>): Product<A> {
+  if (!/^[a-z][a-z0-9]*_$/.test(config.tokenPrefix)) throw new Error(`tokenPrefix must look like "abc_", not "${config.tokenPrefix}".`);
+  if (!/^[A-Za-z][A-Za-z0-9]*$/.test(config.headerPrefix)) throw new Error("headerPrefix must be one word.");
+  if (!/^[A-Z][A-Z0-9_]*$/.test(config.envPrefix)) throw new Error("envPrefix must be UPPER_SNAKE_CASE.");
+  const known = new Set<string>(config.actions);
+  for (const action of [...CORE_ACTIONS, config.readAction, config.writeAction]) {
+    if (!known.has(action)) throw new Error(`The product's actions must include "${action}".`);
+  }
+  for (const [role, actions] of Object.entries(config.permissions) as [PolicyRole, readonly string[]][]) {
+    for (const action of actions) if (!known.has(action)) throw new Error(`Role "${role}" holds unknown action "${action}".`);
+  }
+  const product: Product<A> = {
+    ...config,
+    signatureHeader: `${config.headerPrefix}-Signature`,
+    agentNameHeader: `${config.headerPrefix.toLowerCase()}-agent-name`,
+    webhookIdHeader: `${config.headerPrefix}-Webhook-Id`,
+    deliveryIdHeader: `${config.headerPrefix}-Delivery-Id`,
+    env: (name) => process.env[`${config.envPrefix}_${name}`],
+    paths: {
+      mcp: config.paths.mcp ?? ((slug) => (slug === undefined ? "/mcp" : `/mcp/w/${slug}`)),
+      approve: config.paths.approve ?? "/oauth/approve",
+      signIn: config.paths.signIn ?? "/sign-in",
+      tenant: config.paths.tenant ?? ((slug) => `/w/${slug}`),
+    },
+  };
+  current = product as unknown as Product;
+  return product;
+}
+
+/** The configured product. Throws when `defineProduct` has not run: an entry point forgot to import it. */
+export function product(): Product {
+  if (!current) throw new Error("BYO: no product is configured. Import the module that calls defineProduct() before using @byo/core.");
+  return current;
+}
+
+export type { CoreAction };

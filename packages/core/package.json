@@ -1,0 +1,83 @@
+{
+  "name": "@byo/core",
+  "version": "0.1.0",
+  "description": "BYO core: multi-tenant state, people and agent auth, policy, MCP, events and webhooks for Bring Your Own agent SaaS products.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./product": "./src/product.ts",
+    "./lib": "./src/lib/index.ts",
+    "./db": "./src/db/index.ts",
+    "./schema": "./src/schema/index.ts",
+    "./domain": "./src/domain/index.ts",
+    "./webhooks": "./src/webhooks/index.ts",
+    "./mcp": "./src/mcp/index.ts",
+    "./auth": "./src/auth/index.ts",
+    "./next": "./src/next/index.ts",
+    "./storage": "./src/storage/index.ts",
+    "./testing": "./src/testing/index.ts"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "tsc --noEmit && vitest run",
+    "db:generate:fixture": "drizzle-kit generate --config tests/fixture/drizzle.config.ts"
+  },
+  "peerDependencies": {
+    "@better-auth/cimd": "1.7.17",
+    "@better-auth/mcp": "1.7.17",
+    "@better-auth/oauth-provider": "1.7.17",
+    "@electric-sql/pglite": "~0.5.14",
+    "@modelcontextprotocol/server": "2.4.0",
+    "@vercel/blob": "2.8.2",
+    "@vercel/functions": "^3.11.0",
+    "better-auth": "1.7.17",
+    "drizzle-orm": "0.45.4",
+    "mcp-handler": "2.3.0",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7",
+    "next": ">=16.4",
+    "react": ">=19.3"
+  },
+  "devDependencies": {
+    "@better-auth/cimd": "1.7.17",
+    "@better-auth/mcp": "1.7.17",
+    "@better-auth/oauth-provider": "1.7.17",
+    "@electric-sql/pglite": "~0.5.14",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/server": "2.4.0",
+    "@types/node": "^22.20.5",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.0",
+    "@vercel/blob": "2.8.2",
+    "@vercel/functions": "^3.11.0",
+    "better-auth": "1.7.17",
+    "drizzle-kit": "0.31.11",
+    "drizzle-orm": "0.45.4",
+    "mcp-handler": "2.3.0",
+    "next": "16.4.6",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "6.0.3",
+    "vitest": "^5.1.0",
+    "zod": "^4.6.7"
+  },
+  "peerDependenciesMeta": {
+    "next": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "@vercel/blob": {
+      "optional": true
+    }
+  }
+}

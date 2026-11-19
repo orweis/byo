@@ -1,0 +1,9 @@
+node_modules
+.next
+out
+.data
+*.tsbuildinfo
+.env*.local
+next-env.d.ts
+.migration-check
+.migration-check-nd
