@@ -76,6 +76,8 @@ export const PRODUCT = defineProduct({
 | `paths.approve` | `/oauth/approve` | The approval dialog |
 | `paths.signIn` | `/sign-in` | Sign-in. Two-factor is at `<signIn>/two-factor` |
 | `paths.tenant(slug)` | `/w/<slug>` | The tenant's home, and what `revalidatePath` refreshes |
+| `paths.tenants` | `/<tenantNoun>s` | The viewer's list of tenants (`/workspaces`, `/newsrooms`) |
+| `paths.app` | `/w` | The way into the app: `openLastTenant` sends the viewer to the tenant they last opened, else the list. The cookie is `<id>-<tenantNoun>` (`phean-workspace`) |
 | `linkOf(slug, id)` | none | Path of the thing an id names, used by `withUrls` on every tool result |
 | `eventPath(slug, event)` | tenant home | Link in a webhook payload |
 

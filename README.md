@@ -24,7 +24,7 @@ BYO is extracted from two production products that share one skeleton: [Phean](h
 
 | Path | Contents |
 | --- | --- |
-| [`packages/core`](packages/core) | `@byo/core`, the framework (TypeScript source, 45 tests) |
+| [`packages/core`](packages/core) | `@byo/core`, the framework (TypeScript source, 49 tests) |
 | [`apps/site`](apps/site) | The marketing site and documentation (Next.js, static export) |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | How BYO works, and the five rules |
 | [`docs/FEATURES.md`](docs/FEATURES.md) | The feature map: every capability in Phean and NewsDelta, classified, with the extension points |

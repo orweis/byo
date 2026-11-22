@@ -1,6 +1,7 @@
 import { isAPIError } from "better-auth/api";
+import { getSessionCookie } from "better-auth/cookies";
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { z } from "zod";
@@ -16,6 +17,7 @@ import { CreateTenantInput } from "../domain/schemas";
 import { parseInput, service, type ServiceFn } from "../domain/service";
 import { findTenantBySlug, listAllTenants, listMemberships, userContext, type Membership } from "../domain/tenants";
 import type { ActionState } from "../lib/action-state";
+import { isTenantSlug, lastTenantCookieName } from "../lib/last-tenant";
 import { INVITABLE_ROLES } from "../lib/permissions";
 import { product } from "../product";
 import { formToInput } from "./forms";
@@ -104,6 +106,25 @@ export function createWebRuntime({ auth, getDb, tenantField = "workspace" }: Web
     return auth.api.getSession({ headers: requestHeaders });
   });
 
+  /**
+   * Whether the visitor carries a session cookie, read without touching the database. For public
+   * pages (landing, docs, blog), which must render while the database is down: they only choose
+   * between "Open the app" and "Get started", and the app checks the session itself.
+   */
+  async function hasSessionCookie(): Promise<boolean> {
+    return Boolean(getSessionCookie(await headers()));
+  }
+
+  /** The session, or null when there is none or the database cannot be reached to check it (sign-in pages). */
+  async function getSessionIfReachable(): Promise<Awaited<ReturnType<typeof getSession>>> {
+    try {
+      return await getSession();
+    } catch (error) {
+      console.error("Could not read the session", error);
+      return null;
+    }
+  }
+
   async function requireUser(): Promise<SessionUser> {
     const session = await getSession();
     if (!session) redirect(product().paths.signIn);
@@ -119,6 +140,34 @@ export function createWebRuntime({ auth, getDb, tenantField = "workspace" }: Web
     const user = await requireUser();
     return { user, memberships: await listMemberships(getDb(), user.id), platformAdmin: isPlatformAdmin(user) };
   });
+
+  /** The tenants this person belongs to (not a platform admin's extra view). */
+  async function ownMemberships(user: SessionUser): Promise<Membership[]> {
+    return listMemberships(getDb(), user.id);
+  }
+
+  /** The context a person acts in within one of their tenants, for pages that are not under its slug. */
+  function personContext(membership: Membership, user: SessionUser): Ctx {
+    return userContext(getDb(), membership, user);
+  }
+
+  /**
+   * Where the app's way in (`paths.app`, `/w`) sends the viewer: the tenant they last opened, if they
+   * can still see it, else their list of tenants. Pair with a client effect in the tenant layout that
+   * writes `lastTenantCookie`.
+   */
+  async function lastTenantPath(): Promise<string> {
+    const { id, tenantNoun, paths } = product();
+    const viewer = await getViewer();
+    const last = (await cookies()).get(lastTenantCookieName(id, tenantNoun))?.value;
+    const found = isTenantSlug(last) ? (await visibleTenants(viewer)).find((entry) => entry.tenant.slug === last) : undefined;
+    return found ? paths.tenant(found.tenant.slug) : paths.tenants;
+  }
+
+  /** The app's way-in page: `export default async () => web.openLastTenant()`. */
+  async function openLastTenant(): Promise<never> {
+    redirect(await lastTenantPath());
+  }
 
   /** Everything the viewer can open: their own tenants, plus every other one (read-only) for platform admins. */
   async function visibleTenants(viewer: Viewer): Promise<Membership[]> {
@@ -206,7 +255,13 @@ export function createWebRuntime({ auth, getDb, tenantField = "workspace" }: Web
 
   return {
     getSession,
+    hasSessionCookie,
+    getSessionIfReachable,
     requireUser,
+    ownMemberships,
+    personContext,
+    lastTenantPath,
+    openLastTenant,
     isPlatformAdmin,
     getViewer,
     visibleTenants,

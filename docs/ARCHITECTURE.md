@@ -33,27 +33,29 @@ flowchart LR
     Core -.->|"signed webhooks (outbox)"| Agent
 ```
 
-## The five rules
+## The six rules
 
 1. **One domain layer.** Business rules live in services made with `service(schema, run)`. A service validates its own input, checks policy, and writes the change and its event in one transaction. MCP tools (`serviceTool`) and server actions (`tenantAction`) are thin adapters around the same service, so validation, authorization and logging exist exactly once.
 2. **The tenant comes from the credential, never from input.** `Ctx = { db, tenant, actor }` is built only from a verified session or a verified agent's row. Every query on tenant data filters through `inTenant(ctx, table)` or `tenantRow(ctx, table, id)`. Composite foreign keys `(tenant_id, id)` make crossing tenants impossible even when a service has a bug.
 3. **One policy matrix.** `can(actor, action)` reads the product's `permissions`, and services call `assertCan`. Human decisions are actions that no agent role holds: "the agent proposes, the human disposes" is enforced on the server, not in prompts.
 4. **Every agent is a named, revocable identity.** Each credential path resolves to one `agents` row through `liveAgent()`. Revocation, expiry, and an approver leaving the tenant therefore cut an agent off on its very next request. An agent acts at the lowest of three levels: its own, its approver's current grant, and its parent's.
 5. **Every change is an event, and events wake agents.** `recordEvents` appends to the activity log and, in the same transaction, records watches and queues webhook deliveries. A committed change always has its notifications, and a rolled-back one never does.
+6. **The database stays behind the server layer.** Pages, components and `src/lib` never import the database, the query builder or a driver; `byoBoundaries()` from `@byo/core/eslint` makes that a lint error. A page that needs data calls a service with its tenant `Ctx`. A page or route that needs the database without a tenant uses a bound entry point (`src/server/entry.ts`) or the web runtime (`ownMemberships`, `personContext`). Public pages (landing, docs, blog) never touch the database at all: they read `hasSessionCookie()`, so the public site stays up when the database is down.
 
 ## Packages
 
 | Import | What it holds |
 | --- | --- |
 | `@byo/core/product` | `defineProduct`, the product config. See [PRODUCT-CONFIG.md](PRODUCT-CONFIG.md) |
-| `@byo/core/lib` | Client-safe vocabulary: `CORE_ACTIONS`, roles and agent levels, `grantableLevels`, agent status and lifetimes, `TENANT_SLUG_PATTERN`, `slugify`, dates, `ActionState`, the OAuth consent helpers, two-factor helpers |
-| `@byo/core/db` | `createDatabase(schema)` (`getDb`, `lazyDb`, `createDb`), Postgres or PGlite from one `DATABASE_URL`, advisory-locked migrations, `patchOf`, `publicColumns`, `newId(prefix)`, full-text search helpers |
+| `@byo/core/lib` | Client-safe vocabulary: `CORE_ACTIONS`, the last-tenant cookie, roles and agent levels, `grantableLevels`, agent status and lifetimes, `TENANT_SLUG_PATTERN`, `slugify`, dates, `ActionState`, the OAuth consent helpers, two-factor helpers |
+| `@byo/core/db` | `createDatabase(schema)` (`getDb`, `lazyDb`, `createDb`), Postgres or PGlite from one `DATABASE_URL`, advisory-locked migrations, `pingDatabase`, `patchOf`, `publicColumns`, `newId(prefix)`, full-text search helpers |
 | `@byo/core/schema` | Better Auth's tables plus the framework's: `agents`, `events`, `watches`, `webhooks`, `webhook_deliveries`, `realtime_streams`, `document_blobs`. Column helpers: `tenantId()`, `timestamps`, `createdBy`, `searchVector` |
 | `@byo/core/domain` | `service`, `Ctx`, `inTransaction`/`onCommit`, `inTenant`/`tenantRow`, `DomainError`, `can`/`assertCan`, `recordEvents`, `listActivity`, and the agents services (keys, OAuth approval and renewal, sub-agents, revocation, standing). Also webhooks and watches services, tenants and members |
 | `@byo/core/auth` | `createAuth` and `lazyAuth`: Better Auth with organizations, an OAuth 2.1 server for MCP (DCR and CIMD), two-factor, account linking, and database rate limits. Also `deploymentVerifier`, the approval-dialog helpers (`readConsentRequest`, `completeConsent`), and the metadata routes |
 | `@byo/core/mcp` | `defineTool`, `serviceTool`, `createMcpEndpoint` (one server per access level, `actingAs`, per-tenant URLs), `coreTools()`, `withUrls` |
 | `@byo/core/webhooks` | Signing (HMAC-SHA256, `t=…,v1=…`), AES-GCM secret storage, SSRF guard, routing, the outbox dispatcher, Claude Code routine Fire URLs |
-| `@byo/core/next` | `createWebRuntime` (sessions, `requireTenant`, `tenantAction`, membership operations), `formToInput`, `attempt`, `orNotFound`, and the route factories `healthRoute` and `webhookDispatchRoute` |
+| `@byo/core/next` | `createWebRuntime`: sessions (`hasSessionCookie` and `getSessionIfReachable` for public and sign-in pages), `requireTenant`, `ownMemberships`, `personContext`, `openLastTenant` for `/w`, `tenantAction` and membership operations. Also `formToInput`, `attempt`, `orNotFound`, and the route factories `healthRoute` and `webhookDispatchRoute` |
+| `@byo/core/eslint` | `byoBoundaries()`: the flat-config rules that keep the database out of pages, components and `src/lib` |
 | `@byo/core/storage` | `blobStore(ctx)`: private Vercel Blob, or the database |
 | `@byo/core/testing` | `createTestDb`, `seedWorkspace` (an owner and two connected agents), `connectMcpClient`, `dataOf` |
 

@@ -21,9 +21,10 @@ The checks below run against the real repositories, not a sketch.
   | Header names | `headerPrefix` | `Phean-Signature` and so on | `NewsDelta-Signature` and so on |
   | Environment variables | `envPrefix` | `PHEAN_*` | `NEWSDELTA_*` |
   | The tenant's key in webhook payloads | `tenantNoun` | `workspace` | `newsroom` |
+  | The last-tenant cookie | `id`, `tenantNoun` | `phean-workspace` | `newsdelta-newsroom` |
 
   Existing secrets still decrypt, existing tokens still verify, and existing receivers still find their headers.
-- **The behaviour is covered by tests.** `@byo/core` runs 45 tests on in-memory PGlite through its "Notes" fixture product. They cover keys, OAuth approval and renewal, an approver leaving, sub-agents (issued, header-named and `actingAs`), routing and signed dispatch, tenant isolation, and the MCP endpoint end to end, including Read-level tool lists and refusal at another tenant's URL.
+- **The behaviour is covered by tests.** `@byo/core` runs 49 tests on in-memory PGlite through its "Notes" fixture product. They cover keys, OAuth approval and renewal, an approver leaving, sub-agents (issued, header-named and `actingAs`), routing and signed dispatch, tenant isolation, and the MCP endpoint end to end, including Read-level tool lists and refusal at another tenant's URL.
 
 ## How the products consume BYO
 
@@ -68,7 +69,11 @@ Phean goes first because BYO's tables are already Phean's tables. Each step belo
    - Phean's `TOOLS` become `[...coreTools({ whoami: phean extras, exclude: [...] }), ...PHEAN_TOOLS]`.
    - Phean's `whoami` adds `workflow`, `linkTemplate` and `eventsUrl` through the hook.
    - Its `register_webhook` description is richer, so either keep its own by excluding the core tool, or move the richer text into core.
-7. **Routes.** The one-line route files use `healthRoute`, `webhookDispatchRoute`, `authRouteHandler`, `authServerMetadataRoute`, `tenantResourceMetadata` and `createMcpEndpoint`.
+7. **Routes and the database boundary.** The one-line route files use `healthRoute`, `webhookDispatchRoute`, `authRouteHandler`, `authServerMetadataRoute`, `tenantResourceMetadata` and `createMcpEndpoint`.
+   - Phean's `src/server/entry.ts` (added 22 Nov) keeps its role. Its bodies call BYO: `databaseReachable` becomes `pingDatabase`, and `dispatchWebhooksNow` becomes `dispatchDue` plus `pruneDeliveries`.
+   - `eslint.config.mjs` spreads `byoBoundaries()` in place of its hand-written `DATABASE` rules.
+   - `hasSessionCookie`, `getSessionIfReachable`, `ownMemberships` and `personContext` come from the web runtime.
+   - `/w` becomes `web.openLastTenant()`, and `lib/last-workspace.ts` becomes `lastTenantCookie`. The cookie name `phean-workspace` is unchanged.
 8. **Tests.** `tests/support/db.ts` re-exports `@byo/core/testing`. Keep Phean's suites unchanged: they are the regression net. `isolation`, `policy`, `oauth`, `agents`, `mcp` and `webhooks` must pass untouched apart from imports.
 
 Phean deletes roughly 3,000 lines across `server/{db,domain,auth,mcp,webhooks,storage}` and `lib`.
@@ -94,7 +99,7 @@ These modules are generic but used by only one product today. They move once Pha
 
 | Module | Today | Extraction |
 | --- | --- | --- |
-| Realtime WebSocket stream (`server/realtime`) | Phean | `@byo/core/realtime`: `runEventStream` reads `events` through `reasonsFor`, already generic. Leases are in `realtime_streams` |
+| Realtime WebSocket stream (`server/realtime`, including `endpoint.ts`'s `handleEventStream`) | Phean | `@byo/core/realtime`: `runEventStream` reads `events` through `reasonsFor`, already generic. Leases are in `realtime_streams`. `handleEventStream` becomes the route factory `eventStreamRoute` |
 | Questions and decisions (`InputRequest`, `wait_for_answers`, `collect_answers`) | Phean, on `tasks` JSONB | `@byo/core/interactions`: a `requests` table keyed by `(entity_type, entity_id)` so any product object can carry a question, and a Decisions inbox component. The largest piece |
 | Resume sessions (`AgentSession`, `isResumeUrl`, `OutsideLink`) | Phean | `@byo/core/lib/sessions` plus UI |
 | Documents and the blob store | Phean | `blobStore` is extracted. Next come `documents` with `attachedTo` and its MCP tools |
@@ -104,6 +109,7 @@ These modules are generic but used by only one product today. They move once Pha
 | Export (`/w/[slug]/export`) | NewsDelta | `@byo/core/export`: tenant data as JSON, including the framework's tables |
 | Digest email | Phean | Optional module over `events` |
 | e2e helpers (`e2e/support/*`) | Both | `@byo/core/e2e` |
+| Public site kit: `robots.ts`, `sitemap.ts`, JSON-LD (`server/site-schema.ts`), `llms.txt`, a markdown blog with RSS (`server/blog.ts`), and a test that keeps public pages off the database (`tests/site.test.ts`) | Phean (added 20 to 22 Nov) | `@byo/core/site`: builders that take the product's name, URL and pages. Every BYO product needs agent-readable docs (`llms.txt`) and a landing page that survives a database outage |
 
 ### Phase 4: new framework features (P2)
 

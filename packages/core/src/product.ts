@@ -104,6 +104,10 @@ export interface ProductPaths {
   signIn?: string;
   /** A tenant's home. Default `/w/<slug>`. */
   tenant?: (slug: string) => string;
+  /** The list of the viewer's tenants. Default `/<tenantNoun>s` ("/workspaces", "/newsrooms"). */
+  tenants?: string;
+  /** The way into the app: the last tenant opened, or the list (`openLastTenant`). Default `/w`. */
+  app?: string;
 }
 
 export interface Product<A extends string = string> extends ProductConfig<A> {
@@ -148,6 +152,8 @@ export function defineProduct<const A extends string>(config: ProductConfig<A>):
       approve: config.paths.approve ?? "/oauth/approve",
       signIn: config.paths.signIn ?? "/sign-in",
       tenant: config.paths.tenant ?? ((slug) => `/w/${slug}`),
+      tenants: config.paths.tenants ?? `/${config.tenantNoun}s`,
+      app: config.paths.app ?? "/w",
     },
   };
   current = product as unknown as Product;

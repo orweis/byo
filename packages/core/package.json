@@ -17,7 +17,8 @@
     "./auth": "./src/auth/index.ts",
     "./next": "./src/next/index.ts",
     "./storage": "./src/storage/index.ts",
-    "./testing": "./src/testing/index.ts"
+    "./testing": "./src/testing/index.ts",
+    "./eslint": "./src/eslint.mjs"
   },
   "files": [
     "src",

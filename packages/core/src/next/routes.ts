@@ -1,6 +1,5 @@
-import { sql } from "drizzle-orm";
-
 import type { Db } from "../db/client";
+import { pingDatabase } from "../db/raw";
 import { dispatchDue, pruneDeliveries } from "../webhooks/dispatch";
 
 /**
@@ -17,13 +16,8 @@ import { dispatchDue, pruneDeliveries } from "../webhooks/dispatch";
 export function healthRoute(getDb: () => Db) {
   return async (): Promise<Response> => {
     const started = performance.now();
-    try {
-      await getDb().execute(sql`select 1`);
-      return Response.json({ status: "ok", database: "ok", latencyMs: Math.round(performance.now() - started) });
-    } catch (error) {
-      console.error("Health check failed", error);
-      return Response.json({ status: "error", database: "unreachable" }, { status: 503 });
-    }
+    if (!(await pingDatabase(getDb()))) return Response.json({ status: "error", database: "unreachable" }, { status: 503 });
+    return Response.json({ status: "ok", database: "ok", latencyMs: Math.round(performance.now() - started) });
   };
 }
 
