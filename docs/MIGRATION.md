@@ -30,7 +30,7 @@ The checks below run against the real repositories, not a sketch.
 
 ## How the products consume BYO
 
-- **The dependency.** Phean is a public repository that people install and host themselves, and this one is private, so a git dependency would break `pnpm install` for them, for CI and for Vercel. Before Phase 1, either make this repository public and depend on `"github:orweis/byo#<tag>&path:/packages/core"`, or publish the package to npm. It is MIT licensed either way.
+- **The dependency.** Phean is a public repository that people install and host themselves, and this one is private, so a git dependency would break `pnpm install` for them, for CI and for Vercel. Before Phase 1, either publish `@byo/core` to npm (preferred: real versions, and this repository can stay private), or make this repository public and depend on `"github:orweis/byo#<tag>&path:/packages/core"`, which pnpm installs correctly. Going public first needs a pass over these documents, which describe NewsDelta's internals, and NewsDelta is private.
 - **TypeScript source.** BYO ships TypeScript source, not built JavaScript. Add `transpilePackages: ["@byo/core"]` to `next.config.ts`. Vitest and tsx read the source directly.
 - **One config module.** Each product adds `src/byo.ts`, which calls `defineProduct({...})` (see [PRODUCT-CONFIG.md](PRODUCT-CONFIG.md)). Server entry points import it: route files, `server/actions.ts`, scripts, and the vitest `setupFiles`.
 - **Local development across repos.** Set `"@byo/core": "link:../byo/packages/core"` while changing both sides, and never commit it.
