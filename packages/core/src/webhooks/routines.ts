@@ -32,7 +32,7 @@ interface PayloadLike {
   type?: string;
   [tenantNoun: string]: unknown;
   agent?: { name?: string };
-  events?: { summary?: string; reasons?: string[]; url?: string }[];
+  events?: { action?: string; summary?: string; reasons?: string[]; url?: string; data?: Record<string, unknown> }[];
 }
 
 const tenantName = (payload: PayloadLike) => (payload[product().tenantNoun] as { name?: string } | undefined)?.name;
@@ -55,8 +55,11 @@ export function routineText(body: string): string {
     payload.type === `${id}.ping`
       ? `${name} webhook test (ping) for ${who}. Nothing to do.`
       : `${name}: ${events.length} ${events.length === 1 ? "change" : "changes"} for ${who}. This is a nudge: read the current state from ${name} before you act.`;
-  const lines = events.map((event) => `- ${event.summary ?? ""}${event.reasons?.length ? ` [${event.reasons.join(", ")}]` : ""}${event.url ? ` ${event.url}` : ""}`);
-  const summary = [head, ...lines].join("\n");
+  const { routineNote } = product().events;
+  const notes = events.map((event) => routineNote?.({ action: event.action ?? "", data: event.data ?? {}, reasons: event.reasons ?? [] }) ?? null);
+  const advice = new Set(notes.flatMap((note) => (note?.advice ? [note.advice] : [])));
+  const lines = events.map((event, index) => `- ${notes[index]?.mark ?? ""}${event.summary ?? ""}${event.reasons?.length ? ` [${event.reasons.join(", ")}]` : ""}${event.url ? ` ${event.url}` : ""}`);
+  const summary = [head, ...advice, ...lines].join("\n");
   const whole = `${summary}\n\nPayload:\n${body}`;
   if (whole.length <= ROUTINE_TEXT_MAX) return whole;
   return `${summary.slice(0, ROUTINE_TEXT_MAX - 80)}\n\n(Payload left out for length; call get_activity for the rest.)`;

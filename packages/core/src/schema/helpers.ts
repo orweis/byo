@@ -12,7 +12,7 @@ export const ACTOR_TYPES = ["user", "agent", "system"] as const;
 export type ActorType = (typeof ACTOR_TYPES)[number];
 
 export const actorTypeEnum = pgEnum("actor_type", ACTOR_TYPES);
-export const agentAuthKindEnum = pgEnum("agent_auth_kind", ["key", "oauth"]);
+export const agentAuthKindEnum = pgEnum("agent_auth_kind", ["key", "oauth", "system"]);
 export const agentAccessLevelEnum = pgEnum("agent_access_level", AGENT_ACCESS_LEVELS);
 
 export const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });

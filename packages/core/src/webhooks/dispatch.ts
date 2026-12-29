@@ -9,6 +9,7 @@ import { agents, events, organization, webhookDeliveries, webhooks, type Webhook
 import { assertWebhookUrlSafe, allowPrivateWebhooks, resolveHost, type Resolver } from "./url-safety";
 import { isRoutineFireUrl, ROUTINE_HEADERS, routineBody } from "./routines";
 import { decryptSecret, signPayload } from "./signing";
+import type { ForAgent } from "./routing";
 
 /** Events per request: enough to drain a burst quickly, small enough to process in one go. */
 export const BATCH_SIZE = 25;
@@ -73,6 +74,8 @@ async function claimWebhooks(db: Db, limit: number): Promise<Claimed[]> {
       WHERE id IN (
         SELECT w.id FROM webhooks w
         WHERE w.status = 'active' AND w.agent_id IN (${live}) AND w.next_attempt_at <= now() AND (w.lease_until IS NULL OR w.lease_until < now())
+          -- A webhook waiting for a person to fill in its headers keeps its deliveries queued.
+          AND cardinality(w.missing_header_names) = 0
           AND EXISTS (SELECT 1 FROM webhook_deliveries d WHERE d.webhook_id = w.id AND d.status = 'pending')
         ORDER BY w.next_attempt_at
         LIMIT ${limit}
@@ -129,6 +132,8 @@ export interface WebhookPayload {
     data: Record<string, unknown>;
     createdAt: string;
     reasons: string[];
+    /** The sub-agents of `agent` the event reached it for; only present when there were any. */
+    forAgents?: ForAgent[];
     url: string;
   }[];
 }
@@ -138,6 +143,7 @@ async function buildBatch(db: Db, hook: Claimed, deps: DispatchDeps) {
     .select({
       deliveryId: webhookDeliveries.id,
       reasons: webhookDeliveries.reasons,
+      forAgents: webhookDeliveries.forAgents,
       event: events,
       slug: organization.slug,
       workspaceName: organization.name,
@@ -159,7 +165,7 @@ async function buildBatch(db: Db, hook: Claimed, deps: DispatchDeps) {
     [product().tenantNoun]: { slug: first!.slug, name: first!.workspaceName },
     agent: { id: hook.agent_id, name: first!.agentName },
     sentAt: new Date().toISOString(),
-    events: rows.map(({ event, reasons, slug }) => ({
+    events: rows.map(({ event, reasons, forAgents, slug }) => ({
       eventId: event.id,
       action: event.action,
       entityType: event.entityType,
@@ -169,6 +175,7 @@ async function buildBatch(db: Db, hook: Claimed, deps: DispatchDeps) {
       data: event.data,
       createdAt: event.createdAt.toISOString(),
       reasons,
+      ...(forAgents?.length ? { forAgents } : {}),
       url: eventUrl(deps.baseUrl, slug, event),
     })),
   };

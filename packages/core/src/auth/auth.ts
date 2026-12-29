@@ -5,7 +5,7 @@ import { cimd, isCimdClientIdUrlCandidate } from "@better-auth/cimd";
 import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { mcp } from "@better-auth/mcp";
 import { oauthProviderAuthServerMetadata } from "@better-auth/oauth-provider";
-import { betterAuth } from "better-auth";
+import { betterAuth, type BetterAuthPlugin } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
@@ -13,7 +13,7 @@ import { jwt } from "better-auth/plugins/jwt";
 import { organization } from "better-auth/plugins/organization";
 import { twoFactor } from "better-auth/plugins/two-factor";
 
-import { appUrl, mcpResourceUrl, oauthAuthorizeLimit, oauthProviders, oauthRegisterLimit, trustedOrigins } from "../config";
+import { appUrl, isInviteToken, mcpJoinUrl, mcpResourceTarget, mcpResourceUrl, oauthAuthorizeLimit, oauthProviders, oauthRegisterLimit, trustedOrigins } from "../config";
 import type { Db } from "../db/client";
 import { CORE_LIMITS, TENANT_SLUG_PATTERN } from "../lib/limits";
 import { product } from "../product";
@@ -22,7 +22,8 @@ import { oauthResource } from "../schema/auth";
 import { resolveOAuthAgent } from "../domain/agents";
 import { findTenantBySlug } from "../domain/tenants";
 import { pruneUnusedClients } from "./clients";
-import { providerSignInChallenge, TRUST_DEVICE_SECONDS, TWO_FACTOR_CHALLENGE_SECONDS } from "./two-factor";
+import { signedInAtField, stampSignIn } from "./signed-in-at";
+import { providerSignInChallenge, type ProviderCallbackContext, TRUST_DEVICE_SECONDS, TWO_FACTOR_CHALLENGE_SECONDS } from "./two-factor";
 
 const SEVEN_DAYS_IN_SECONDS = 60 * 60 * 24 * 7;
 const ONE_HOUR_IN_SECONDS = 60 * 60;
@@ -49,27 +50,27 @@ function requestedResources(params: unknown): string[] {
   return (Array.isArray(value) ? value : [value]).filter((item): item is string => typeof item === "string");
 }
 
-/** Which of this provider's MCP endpoints a resource names. Mirrors `mcpResourceTarget` for a given base. */
-function resourceTarget(baseUrl: string, resource: string): { slug: string | null } | null {
-  if (resource === `${baseUrl}${product().paths.mcp()}`) return { slug: null };
-  const prefix = `${baseUrl}${product().paths.mcp("")}`;
-  const slug = resource.startsWith(prefix) ? resource.slice(prefix.length) : "";
-  return TENANT_SLUG.test(slug) ? { slug } : null;
-}
-
 const TENANT_SLUG = new RegExp(`^${TENANT_SLUG_PATTERN}$`);
 
 /**
  * The provider only grants resources it has a row for. A tenant's URL gets one the first time a
- * client asks for it, and only if the tenant exists; anything else is left for it to refuse.
+ * client asks for it, and only if the tenant exists; an invite's join address only while the invite
+ * is open. Anything else is left for it to refuse.
  */
 async function registerTenantResources(database: Db, baseUrl: string, resources: string[]): Promise<void> {
   for (const resource of resources) {
-    const slug = resourceTarget(baseUrl, resource)?.slug;
-    if (!slug || !(await findTenantBySlug(database, slug))) continue;
+    const target = mcpResourceTarget(resource, baseUrl);
+    let name: string;
+    if (target?.slug) {
+      if (!(await findTenantBySlug(database, target.slug))) continue;
+      name = `${product().name} MCP (${target.slug})`;
+    } else if (target?.invite) {
+      if (!(await product().invites!.isOpen(database, target.invite))) continue;
+      name = `${product().name} MCP (invite)`;
+    } else continue;
     await database
       .insert(oauthResource)
-      .values({ id: randomUUID(), identifier: resource, name: `${product().name} MCP (${slug})`, createdAt: new Date(), updatedAt: new Date() })
+      .values({ id: randomUUID(), identifier: resource, name, createdAt: new Date(), updatedAt: new Date() })
       .onConflictDoNothing({ target: oauthResource.identifier });
   }
 }
@@ -79,14 +80,53 @@ const approvedAgent = new AsyncLocalStorage<string>();
 
 export const withApprovedAgent = <T>(agentId: string, run: () => Promise<T>): Promise<T> => approvedAgent.run(agentId, run);
 
-export function createAuth(database: Db, baseUrl: string) {
+/** What a product adds to the framework's sign-in. Everything else about it is fixed, so every product is held to the same rules. */
+export interface AuthOptions {
+  /** More Better Auth plugins (a native app's handoff, say), placed before the cookie plugin, which must be last. */
+  plugins?: readonly BetterAuthPlugin[];
+  /** After a password reset, which has already ended every session of theirs: drop what outlives sessions (notification devices). */
+  onPasswordReset?: (userId: string) => Promise<void>;
+  /** After a way of signing in is added to a person, committed. Their first is a sign-up. */
+  onAccountCreated?: (account: { id: string; userId: string; providerId: string }) => Promise<void> | void;
+  /** On a GitHub or Google callback that made a session, before any two-factor challenge. */
+  onProviderSignIn?: (ctx: ProviderCallbackContext) => Promise<void> | void;
+  /** After a person creates a tenant; it and its owner are committed. */
+  onTenantCreated?: (tenant: { id: string; slug: string; name: string }, userId: string) => Promise<void> | void;
+}
+
+/** Runs a product's listener after the fact: it can never turn a finished sign-in or creation into an error. */
+async function notify(what: string, run: () => Promise<void> | void | undefined): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    console.error(`${what} listener failed`, error);
+  }
+}
+
+export function createAuth(database: Db, baseUrl: string, options: AuthOptions = {}) {
   return betterAuth({
     appName: product().name,
     baseURL: baseUrl,
     trustedOrigins: [...new Set([baseUrl, ...trustedOrigins()])],
     database: drizzleAdapter(database, { provider: "pg", schema: authSchema }),
-    emailAndPassword: { enabled: true, minPasswordLength: CORE_LIMITS.passwordMin, maxPasswordLength: CORE_LIMITS.passwordMax, autoSignIn: true },
+    emailAndPassword: {
+      enabled: true,
+      minPasswordLength: CORE_LIMITS.passwordMin,
+      maxPasswordLength: CORE_LIMITS.passwordMax,
+      autoSignIn: true,
+      // A reset is what someone does when they think they lost the account: every session ends.
+      revokeSessionsOnPasswordReset: true,
+      onPasswordReset: async ({ user }) => {
+        await options.onPasswordReset?.(user.id);
+      },
+    },
     socialProviders: socialProviders(),
+    databaseHooks: {
+      account: { create: { after: (created) => notify("Account created", () => options.onAccountCreated?.(created)) } },
+      // When the person last proved who they are; a session made from another keeps its parent's (signed-in-at.ts).
+      session: { create: { before: stampSignIn } },
+    },
+    session: { additionalFields: signedInAtField },
     account: {
       // People connect GitHub or Google from their account page while signed in, so the provider's
       // address may differ from their own; the provider must still have verified it.
@@ -115,12 +155,23 @@ export function createAuth(database: Db, baseUrl: string) {
           throw new APIError("BAD_REQUEST", { error: "invalid_client_metadata", error_description: `${product().name} registers public clients only. Register with token_endpoint_auth_method "none".` });
         }
       }),
-      after: providerSignInChallenge(baseUrl),
+      after: providerSignInChallenge(baseUrl, options.onProviderSignIn),
     },
     plugins: [
       // Organizations are the product's tenants. Invitations are shared as links,
       // so no email delivery is configured.
-      organization({ creatorRole: "owner", invitationExpiresIn: SEVEN_DAYS_IN_SECONDS }),
+      organization({
+        creatorRole: "owner",
+        invitationExpiresIn: SEVEN_DAYS_IN_SECONDS,
+        // Deleting a tenant is the framework's own service (`createTenantDeletion`): the owner
+        // re-authenticates, and it clears what the plugin does not know about (agents' tokens, files).
+        disableOrganizationDeletion: true,
+        organizationHooks: {
+          // The plugin writes the tenant and its owner without a transaction, so both are durable here.
+          afterCreateOrganization: ({ organization: created, user }) =>
+            notify("Tenant created", () => options.onTenantCreated?.({ id: created.id, slug: created.slug, name: created.name }, user.id)),
+        },
+      }),
       jwt({ disableSettingJwtHeader: true }),
       // An authenticator app with backup codes. Passwordless people (GitHub or Google only) may turn
       // it on too; `challengeProviderSignIn` asks for it after a provider sign-in.
@@ -153,7 +204,7 @@ export function createAuth(database: Db, baseUrl: string) {
           if (!principal) throw new APIError("BAD_REQUEST", { error: "invalid_grant", error_description: "This agent no longer has access." });
           // Backstop for the dialog: a token for a tenant's URL only ever names an agent of that tenant.
           for (const resource of resources ?? []) {
-            const target = resourceTarget(baseUrl, resource);
+            const target = mcpResourceTarget(resource, baseUrl);
             if (!target || (target.slug !== null && target.slug !== principal.tenant.slug)) {
               throw new APIError("BAD_REQUEST", { error: "invalid_grant", error_description: `This agent works in another ${product().tenantNoun} than the address it was approved for.` });
             }
@@ -162,6 +213,8 @@ export function createAuth(database: Db, baseUrl: string) {
         },
       }),
       cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
+      // `never` keeps the types of the plugins above: a product's own endpoints are its to type.
+      ...((options.plugins ?? []) as readonly never[]),
       // Must be last: lets server actions set auth cookies.
       nextCookies(),
     ],
@@ -176,9 +229,9 @@ export type Session = Auth["$Infer"]["Session"];
  * constructed, and `next build` evaluates the app's modules in several workers with no database to
  * open. Pass the product's `lazyDb`.
  */
-export function lazyAuth(database: Db, baseUrl: () => string = appUrl): Auth {
+export function lazyAuth(database: Db, baseUrl: () => string = appUrl, options: AuthOptions = {}): Auth {
   let instance: Auth | undefined;
-  const get = () => (instance ??= createAuth(database, baseUrl()));
+  const get = () => (instance ??= createAuth(database, baseUrl(), options));
   return new Proxy({} as Auth, {
     get: (_target, property) => Reflect.get(get(), property) as unknown,
     has: (_target, property) => Reflect.has(get(), property),
@@ -226,6 +279,22 @@ export function tenantResourceMetadata(provider: Auth, getDatabase: () => Db): (
     if (!shared.ok) return shared;
     const body = (await shared.json()) as Record<string, unknown>;
     return new Response(JSON.stringify({ ...body, resource: mcpResourceUrl(slug) }), { status: 200, headers: shared.headers });
+  };
+}
+
+/**
+ * RFC 9728 metadata for an invite's join address: the shared endpoint's, naming that address as the
+ * resource. Served for any well-formed token, open or not: a client that joined keeps the address as
+ * its server and reads this again whenever it signs in anew, long after the invite was used.
+ */
+export function joinResourceMetadata(provider: Auth): (request: Request, token: string) => Promise<Response> {
+  return async (_request, token) => {
+    if (!isInviteToken(token)) return new Response("Not found", { status: 404 });
+    const shared = await provider.handler(new Request(`${appUrl()}/.well-known/oauth-protected-resource${product().paths.mcp()}`));
+    if (!shared.ok) return shared;
+    const body = (await shared.json()) as Record<string, unknown>;
+    // The address is a secret until the invite is used: never cached, never sent on as a referrer.
+    return new Response(JSON.stringify({ ...body, resource: mcpJoinUrl(token) }), { status: 200, headers: { ...Object.fromEntries(shared.headers), "cache-control": "no-store", "referrer-policy": "no-referrer" } });
   };
 }
 

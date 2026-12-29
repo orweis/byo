@@ -1,5 +1,6 @@
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 
+import type { Db } from "../db/client";
 import type { Ctx } from "../domain/context";
 import { liveAgent } from "../domain/liveness";
 import { product, type RoutedEvent } from "../product";
@@ -10,6 +11,20 @@ export type { RoutedEvent };
 /** Which topics an event belongs to; a listener gets it if it subscribes to any of them. */
 export function topicsOf(action: string): readonly string[] {
   return product().events.topicsOf(action);
+}
+
+const addressedReason = (action: string): string | undefined => {
+  const addressed = product().events.addressed;
+  return addressed && Object.hasOwn(addressed, action) ? addressed[action] : undefined;
+};
+
+/**
+ * Whether anyone can hear an event: it belongs to a topic, or it is addressed to one agent, which
+ * reaches its recipient whatever it subscribes to and so needs no topic. The outbox and any realtime
+ * stream both filter by this, never by `topicsOf` alone, or messages would never leave.
+ */
+export function isRoutable(action: string): boolean {
+  return topicsOf(action).length > 0 || addressedReason(action) !== undefined;
 }
 
 const isWatched = (type: string) => product().events.watchedEntityTypes.includes(type);
@@ -55,18 +70,59 @@ export interface Listener {
 export type Watching = ReadonlyMap<string, string>;
 
 /**
- * Why `listener` hears `event`, or nothing when it does not: a product's direct reasons (an answer
- * to its own question), an object it watches, a sticky watch (a task it handed off), or, with scope
- * "all", any event in its topics. An agent never hears about its own actions.
+ * A listener's sub-agents: their names by id, and what they follow for a sticky reason (`type|id` to
+ * the sub-agents and the reason each gives). A parent hears how its sub-agents' handoffs go, and
+ * events addressed to them by name, since a sub-agent (one sharing its parent's key, especially)
+ * rarely listens itself.
  */
-export function reasonsFor(event: RoutedEvent, listener: Listener, watching: Watching, actorAgentId: string | null): string[] {
-  if (listener.agentId === actorAgentId) return [];
+export interface Family {
+  names: ReadonlyMap<string, string>;
+  sticky: ReadonlyMap<string, readonly { agentId: string; reason: string }[]>;
+}
+
+const NO_FAMILY: Family = { names: new Map(), sticky: new Map() };
+
+/** A sub-agent an event reached its parent for. */
+export interface ForAgent {
+  id: string;
+  name: string;
+}
+
+/** Why a listener hears an event, and which of its sub-agents that was for (empty when it was all its own). */
+export interface Routed {
+  reasons: string[];
+  forAgents: ForAgent[];
+}
+
+/**
+ * Why `listener` hears `event`, or nothing when it does not: a product's direct reasons (an answer
+ * to its own question), an event addressed to it, an object it watches, a sticky watch (a task it
+ * handed off), or, with scope "all", any event in its topics. Addressed events and sticky watches
+ * also reach it for its sub-agents (`family`), named in `forAgents`. An agent never hears about its
+ * own actions, and hears nothing for a sub-agent about what that sub-agent did itself.
+ */
+export function routeEvent(event: RoutedEvent, listener: Listener, watching: Watching, actorAgentId: string | null, family: Family = NO_FAMILY): Routed {
+  if (listener.agentId === actorAgentId) return { reasons: [], forAgents: [] };
   const routing = product().events;
   const matching = topicsOf(event.action).filter((topic) => listener.topics.includes(topic));
   const inTopics = matching.length > 0;
   const reasons = new Set<string>(routing.direct?.(event, listener.agentId, inTopics) ?? []);
+  const forAgents = new Set<string>();
+  /** A family member's reason, unless that member is the one acting. */
+  const forSubagent = (agentId: string, reason: string) => {
+    if (agentId === actorAgentId || !family.names.has(agentId)) return;
+    reasons.add(reason);
+    forAgents.add(agentId);
+  };
+  const addressed = addressedReason(event.action);
+  if (addressed && typeof event.data.toAgentId === "string") {
+    if (event.data.toAgentId === listener.agentId) reasons.add(addressed);
+    else forSubagent(event.data.toAgentId, addressed);
+  }
   for (const key of concerns(event)) {
-    const followed = watching.get(`${key.type}|${key.id}`);
+    const id = `${key.type}|${key.id}`;
+    for (const held of family.sticky.get(id) ?? []) forSubagent(held.agentId, held.reason);
+    const followed = watching.get(id);
     if (!followed) continue;
     const sticky = routing.stickyWatchReasons?.[followed];
     if (sticky) reasons.add(sticky);
@@ -75,12 +131,62 @@ export function reasonsFor(event: RoutedEvent, listener: Listener, watching: Wat
   if (inTopics && reasons.size === 0 && listener.scope === "all") {
     for (const reason of routing.scopeAllReasons?.(matching) ?? ["workspace"]) reasons.add(reason);
   }
-  return [...reasons];
+  return { reasons: [...reasons], forAgents: [...forAgents].sort().map((id) => ({ id, name: family.names.get(id)! })) };
 }
 
-/** Indexes watch rows (`type`, `id`, `reason`) as `reasonsFor` reads them. */
+/** Just the reasons `routeEvent` gives. */
+export function reasonsFor(event: RoutedEvent, listener: Listener, watching: Watching, actorAgentId: string | null, family?: Family): string[] {
+  return routeEvent(event, listener, watching, actorAgentId, family).reasons;
+}
+
+/** Indexes watch rows (`type`, `id`, `reason`) as `routeEvent` reads them. */
 export function watchingOf(rows: readonly { type: string; id: string; reason: string }[]): Map<string, string> {
   return new Map(rows.map((row) => [`${row.type}|${row.id}`, row.reason]));
+}
+
+/** What a listening agent follows among the objects some events concern, with its family's sticky follows. */
+export interface Follows {
+  watching: Watching;
+  family: Family;
+}
+
+/**
+ * Reads, for each of `agentIds` in one tenant, its watches on the objects `rows` concern, and its
+ * sub-agents with their sticky follows on them: what `routeEvent` needs to route `rows`.
+ */
+export async function loadFollows(db: Db, tenantId: string, agentIds: readonly string[], rows: readonly RoutedEvent[]): Promise<Map<string, Follows>> {
+  const follows = new Map<string, Follows>();
+  if (agentIds.length === 0) return follows;
+  const stickyReasons = product().events.stickyWatchReasons ?? {};
+  const subagents = await db
+    .select({ id: agents.id, name: agents.name, parentAgentId: agents.parentAgentId })
+    .from(agents)
+    .where(and(eq(agents.tenantId, tenantId), inArray(agents.parentAgentId, [...agentIds])));
+  const keys = rows.flatMap(concerns);
+  const watched = keys.length
+    ? await db
+        .select({ agentId: watches.agentId, type: watches.entityType, id: watches.entityId, reason: watches.reason })
+        .from(watches)
+        .where(
+          and(
+            eq(watches.tenantId, tenantId),
+            inArray(watches.agentId, [...agentIds, ...subagents.map((agent) => agent.id)]),
+            or(...keys.map((key) => sql`(${watches.entityType} = ${key.type} and ${watches.entityId} = ${key.id})`)),
+          ),
+        )
+    : [];
+  for (const agentId of agentIds) {
+    const names = new Map(subagents.filter((agent) => agent.parentAgentId === agentId).map((agent) => [agent.id, agent.name]));
+    const sticky = new Map<string, { agentId: string; reason: string }[]>();
+    for (const row of watched) {
+      const reason = stickyReasons[row.reason];
+      if (!reason || !names.has(row.agentId)) continue;
+      const key = `${row.type}|${row.id}`;
+      sticky.set(key, [...(sticky.get(key) ?? []), { agentId: row.agentId, reason }]);
+    }
+    follows.set(agentId, { watching: watchingOf(watched.filter((row) => row.agentId === agentId)), family: { names, sticky } });
+  }
+  return follows;
 }
 
 /**
@@ -89,7 +195,7 @@ export function watchingOf(rows: readonly { type: string; id: string; reason: st
  * once the transaction commits. An agent whose access lapsed hears nothing until it is renewed.
  */
 export async function enqueueDeliveries(ctx: Ctx, rows: readonly RoutedEvent[]): Promise<number> {
-  const routable = rows.filter((row) => topicsOf(row.action).length > 0);
+  const routable = rows.filter((row) => isRoutable(row.action));
   if (routable.length === 0) return 0;
 
   const hooks = await ctx.db
@@ -99,30 +205,14 @@ export async function enqueueDeliveries(ctx: Ctx, rows: readonly RoutedEvent[]):
     .where(and(eq(webhooks.tenantId, ctx.tenant.id), eq(webhooks.status, "active"), liveAgent()));
   if (hooks.length === 0) return 0;
 
-  const keys = routable.flatMap(concerns);
-  const watched = keys.length
-    ? await ctx.db
-        .select({ agentId: watches.agentId, type: watches.entityType, id: watches.entityId, reason: watches.reason })
-        .from(watches)
-        .where(
-          and(
-            eq(watches.tenantId, ctx.tenant.id),
-            inArray(
-              watches.agentId,
-              hooks.map((hook) => hook.agentId),
-            ),
-            or(...keys.map((key) => sql`(${watches.entityType} = ${key.type} and ${watches.entityId} = ${key.id})`)),
-          ),
-        )
-    : [];
-  const watchingByAgent = new Map<string, Map<string, string>>();
-  for (const hook of hooks) watchingByAgent.set(hook.agentId, watchingOf(watched.filter((row) => row.agentId === hook.agentId)));
+  const follows = await loadFollows(ctx.db, ctx.tenant.id, hooks.map((hook) => hook.agentId), routable);
   const actorAgent = ctx.actor.type === "agent" ? ctx.actor.id : null;
 
   const deliveries = routable.flatMap((event) =>
     hooks.flatMap((hook) => {
-      const reasons = reasonsFor(event, hook, watchingByAgent.get(hook.agentId) ?? new Map(), actorAgent);
-      return reasons.length ? [{ tenantId: ctx.tenant.id, webhookId: hook.id, eventId: event.id, reasons }] : [];
+      const follow = follows.get(hook.agentId);
+      const { reasons, forAgents } = routeEvent(event, hook, follow?.watching ?? new Map(), actorAgent, follow?.family);
+      return reasons.length ? [{ tenantId: ctx.tenant.id, webhookId: hook.id, eventId: event.id, reasons, forAgents: forAgents.length ? forAgents : null }] : [];
     }),
   );
   if (deliveries.length === 0) return 0;

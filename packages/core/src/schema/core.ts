@@ -7,7 +7,7 @@
  * product's own migrations alongside its tables.
  */
 import { sql } from "drizzle-orm";
-import { bigint, boolean, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, unique, uniqueIndex } from "drizzle-orm/pg-core";
+import { bigint, boolean, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, unique, uniqueIndex } from "drizzle-orm/pg-core";
 
 import { organization, user } from "./auth";
 import { actorTypeEnum, agentAccessLevelEnum, agentAuthKindEnum, bytea, tenantId, timestamps, timestampTz } from "./helpers";
@@ -21,7 +21,11 @@ export const agents = pgTable(
     /** Null for an agent that signs in with OAuth: it holds no key of its own. */
     tokenHash: text("token_hash").unique(),
     tokenPrefix: text("token_prefix"),
-    /** `key`: a fixed key a person issued. `oauth`: it signed in through the OAuth flow and was approved. */
+    /**
+     * `key`: a fixed key a person issued. `oauth`: it signed in through the OAuth flow and was
+     * approved. `system`: the deployment itself, working as an agent of the tenant (`systemAgentContext`);
+     * it has no credential and is never listed.
+     */
     authKind: agentAuthKindEnum("auth_kind").notNull().default("key"),
     accessLevel: agentAccessLevelEnum("access_level").notNull().default("write"),
     /** When an OAuth approval lapses; null for keys. */
@@ -40,6 +44,11 @@ export const agents = pgTable(
     sharesParentKey: boolean("shares_parent_key").notNull().default(false),
     createdAt: timestampTz("created_at").notNull().defaultNow(),
     lastSeenAt: timestampTz("last_seen_at"),
+    /**
+     * The last UTC day it called an MCP tool (`noteToolCall`): null until its first call. Unlike
+     * `last_seen_at`, issuing a token or opening a stream does not set it.
+     */
+    lastActiveDay: date("last_active_day", { mode: "string" }),
     revokedAt: timestampTz("revoked_at"),
     /**
      * When an OAuth agent was last renewed. An access token issued in an earlier second (its `iat`)
@@ -122,6 +131,11 @@ export const webhooks = pgTable(
     headersCiphertext: text("headers_ciphertext"),
     /** Their names only, so people and the agent can see which are set without the values. */
     headerNames: text("header_names").array().notNull().default(sql`'{}'::text[]`),
+    /**
+     * Headers the agent said its endpoint needs but could not supply (it does not hold the key).
+     * A person fills them in from the app; deliveries wait in the outbox until none are missing.
+     */
+    missingHeaderNames: text("missing_header_names").array().notNull().default(sql`'{}'::text[]`),
     /** The product's topics (`EventRouting.topics`). */
     topics: text("topics").array().notNull(),
     /** "related": what the agent follows. "all": every change in the tenant, within the topics. */
@@ -164,6 +178,8 @@ export const webhookDeliveries = pgTable(
       .references(() => events.id, { onDelete: "cascade" }),
     /** Why this agent gets the event, e.g. "watching:task", "asked_by_you", "workspace". */
     reasons: text("reasons").array().notNull(),
+    /** The sub-agents of the webhook's agent that the event reached it for, when there were any. */
+    forAgents: jsonb("for_agents").$type<{ id: string; name: string }[]>(),
     status: text("status", { enum: ["pending", "delivered", "dead"] }).notNull().default("pending"),
     attempts: integer("attempts").notNull().default(0),
     lastError: text("last_error"),
@@ -201,6 +217,34 @@ export const documentBlobs = pgTable("document_blobs", {
   createdAt: timestampTz("created_at").notNull().defaultNow(),
 });
 
+/**
+ * A record of each deleted tenant, which outlives it on purpose and holds no customer content: who
+ * deleted what, and whether its files have left the blob store (`domain/tenant-deletion.ts`). Not a
+ * tenant table: it has no foreign key to the tenant.
+ */
+export const tenantDeletions = pgTable(
+  "workspace_deletions",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    at: timestampTz("at").notNull().defaultNow(),
+    tenantId: text("tenant_id").notNull(),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    /** Kept as they were, so the record survives the person's account. */
+    deletedByUserId: text("deleted_by_user_id").notNull(),
+    deletedByEmail: text("deleted_by_email").notNull(),
+    deletedByName: text("deleted_by_name").notNull(),
+    /** What went with it, by the product's own names. */
+    counts: jsonb("counts").$type<Record<string, number>>().notNull(),
+    /** When its files left the blob store: at once where bytes live in Postgres, else after commit, retried by a cron. */
+    blobsClearedAt: timestampTz("blobs_cleared_at"),
+    /** When clearing them was last tried, so the retry takes the longest-waiting first. */
+    blobsAttemptedAt: timestampTz("blobs_attempted_at"),
+  },
+  (t) => [index("workspace_deletions_at_idx").on(t.at.desc())],
+);
+
+export type TenantDeletionRow = typeof tenantDeletions.$inferSelect;
 export type AgentRow = typeof agents.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
 export type WatchRow = typeof watches.$inferSelect;

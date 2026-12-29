@@ -7,9 +7,9 @@ This guide builds **Notes**, the smallest BYO product. Agents draft notes over M
 ```bash
 pnpm create next-app notes --ts --app
 cd notes
-pnpm add "@byo/core@github:orweis/byo#path:/packages/core" better-auth@1.7.17 @better-auth/mcp@1.7.17 \
-  @better-auth/oauth-provider@1.7.17 @better-auth/cimd@1.7.17 drizzle-orm@0.45.4 @electric-sql/pglite pg \
-  mcp-handler@2.3.0 @modelcontextprotocol/server@2.4.0 @vercel/functions zod
+pnpm add "@byo/core@github:orweis/byo#path:/packages/core" better-auth@1.7.29 @better-auth/mcp@1.7.29 \
+  @better-auth/oauth-provider@1.7.29 @better-auth/cimd@1.7.29 drizzle-orm@0.45.4 @electric-sql/pglite pg \
+  mcp-handler@2.5.0 @modelcontextprotocol/server@2.4.0 @vercel/functions zod
 pnpm add -D drizzle-kit@0.31.11 vitest @modelcontextprotocol/client@2.4.0
 ```
 
@@ -80,6 +80,8 @@ export const mcp = createMcpEndpoint({
   tools: [...coreTools(), serviceTool({ name: "create_note", title: "Create note",
     description: "Draft a note. A person publishes it.", service: createNote, key: "note" })],
   instructions: "You are connected to Notes. Draft notes; people publish them.",
+  // Optional: longer guides agents load when a topic comes up, one folder with a SKILL.md each.
+  skills: () => loadSkills(path.join(process.cwd(), "skills")),
 });
 
 // app/mcp/route.ts and app/mcp/w/[slug]/route.ts
@@ -106,6 +108,7 @@ These are the routes to add, each a single line:
 | `app/.well-known/oauth-protected-resource/mcp/w/[slug]/route.ts` | `tenantResourceMetadata(auth, getDb)` |
 | `app/api/health/route.ts` | `healthRoute(getDb)` |
 | `app/api/webhooks/dispatch/route.ts` | `webhookDispatchRoute(getDb)`, run by cron every minute |
+| `app/mcp/join/[token]/route.ts` and its `.well-known/oauth-protected-resource` twin | The MCP handler and `joinResourceMetadata(auth)`, only for a product with [`invites`](PRODUCT-CONFIG.md#agents-and-invites) |
 | `app/oauth/approve/page.tsx` | The approval dialog, through `readConsentRequest`, `approveAgentThen` and `completeConsent`. Phean's dialog is the reference until `@byo/ui` ships it |
 
 ## 6. Test like the framework does
@@ -118,7 +121,21 @@ dataOf(await client.callTool({ name: "create_note", arguments: { title: "Hi" } }
 await expect(publishNote(ws.scout.ctx, { noteId })).rejects.toThrow(/Only a person/);
 ```
 
-## 7. Connect an agent
+## 7. Let the owner delete a tenant
+
+Better Auth's own organization deletion is switched off, because it knows nothing of agents' tokens, stored files or the record of the deletion. A product lists its tables instead:
+
+```ts
+export const deletion = createTenantDeletion({ action: "notebook:delete", tables: [{ table: notes, column: notes.tenantId }] });
+// The owner types the name and proves who they are; the service deletes everything in one transaction.
+await deletion.deleteTenant(ctx, input, { reauth: reauthWith(auth, getDb(), { headers }), signedInAt, clientAddress: clientAddressOf(headers) });
+// In a test: a new table must say whether a tenant owns its rows.
+expect(unclassifiedTenantTables(schema, { tables: [{ table: notes, column: notes.tenantId }] })).toEqual([]);
+```
+
+Call `clearPendingTenantBlobs(getDb())` from a cron route, so files whose deletion failed are tried again.
+
+## 8. Connect an agent
 
 In Claude Code:
 

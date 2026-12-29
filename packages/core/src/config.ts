@@ -25,10 +25,34 @@ export function mcpResourceUrl(slug?: string): string {
 
 const TENANT_SLUG = new RegExp(`^${TENANT_SLUG_PATTERN}$`);
 
-/** Which of this deployment's MCP endpoints a resource names: the shared one (`slug: null`), a tenant's, or none. */
-export function mcpResourceTarget(resource: string): { slug: string | null } | null {
-  if (resource === mcpResourceUrl()) return { slug: null };
-  const prefix = mcpResourceUrl("");
+/** An invite's MCP address: the shared endpoint, reached through an invite (`Product.invites`). */
+export function mcpJoinUrl(inviteToken: string): string {
+  return `${appUrl()}${product().paths.mcpJoin(inviteToken)}`;
+}
+
+export interface McpTarget {
+  /** The tenant whose own URL it is, which the agent must work in; null for the shared endpoint and join addresses. */
+  slug: string | null;
+  /** For a join address: the invite it carries. */
+  invite?: string;
+}
+
+/** Whether `token` is shaped like one of the product's invites; never, for a product without invites. */
+export const isInviteToken = (token: string): boolean => product().invites?.tokenPattern.test(token) ?? false;
+
+/**
+ * Which of a deployment's MCP endpoints a resource names: the shared one (`slug: null`), a tenant's,
+ * an invite's join address, or none. `baseUrl` is this deployment's unless given.
+ */
+export function mcpResourceTarget(resource: string, baseUrl = appUrl()): McpTarget | null {
+  const { paths, invites } = product();
+  if (resource === `${baseUrl}${paths.mcp()}`) return { slug: null };
+  const joinPrefix = `${baseUrl}${paths.mcpJoin("")}`;
+  if (invites && resource.startsWith(joinPrefix)) {
+    const invite = resource.slice(joinPrefix.length);
+    return isInviteToken(invite) ? { slug: null, invite } : null;
+  }
+  const prefix = `${baseUrl}${paths.mcp("")}`;
   if (!resource.startsWith(prefix)) return null;
   const slug = resource.slice(prefix.length);
   return TENANT_SLUG.test(slug) ? { slug } : null;

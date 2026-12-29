@@ -68,13 +68,14 @@ export function coreTools(options: CoreToolOptions = {}): McpTool[] {
     defineTool({
       name: "register_webhook",
       title: "Register webhook",
-      description: `Have ${name} call your HTTPS endpoint as soon as something you care about changes. Topics: ${events.topics.join(", ")}. ${watchable.length ? "You follow what you work on automatically; add more with watch. scope 'all' sends every change in the " + tenantNoun + " instead." : "You hear every change in your topics."} If your endpoint needs its own key, pass it in headers; they are stored encrypted and never shown again. One webhook per agent: registering again replaces it and rotates the secret. The secret is returned once; verify each request with it.`,
+      description: `Have ${name} call your HTTPS endpoint as soon as something you care about changes. Topics: ${events.topics.join(", ")}. ${watchable.length ? "You follow what you work on automatically; add more with watch. scope 'all' sends every change in the " + tenantNoun + " instead." : "You hear every change in your topics."} If your endpoint needs its own key, pass it in headers; they are stored encrypted and never shown again. If it needs one you do not hold, name it in needsHeaders and give your person the setupUrl you get back. One webhook per agent: registering again replaces it and rotates the secret. The secret is returned once; verify each request with it.`,
       input: registerWebhook.schema,
       run: async (ctx, input) => {
-        const { webhook, secret } = await registerWebhook(ctx, input);
+        const { webhook, secret, setupUrl } = await registerWebhook(ctx, input);
         return {
           webhook,
           secret,
+          ...(setupUrl && { setupUrl }),
           verify: `Each request is a POST with JSON {type: "${id}.events", events: [...]} and a ${signatureHeader} header "t=<unix seconds>,v1=<hex>": v1 = HMAC-SHA256(secret, "<t>.<raw body>"). Reject it if v1 differs or t is over 5 minutes old; compare in constant time on the raw body. Answer 2xx quickly and de-duplicate by eventId. The payload is the event, not the object: read current state with the tools before acting.`,
         };
       },

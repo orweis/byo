@@ -1,9 +1,16 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { z } from "zod";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createSubagent } from "../src/domain/agents";
 import { approveAgent } from "../src/domain/agents";
 import { coreTools } from "../src/mcp/core-tools";
-import { createMcpEndpoint } from "../src/mcp/handler";
+import { createMcpEndpoint, type ToolCallReport } from "../src/mcp/handler";
+import { loadSkills } from "../src/mcp/skills";
+import { defineTool } from "../src/mcp/tool";
 import { connectMcpClient, dataOf, seedWorkspace, textOf, TEST_ORIGIN, type SeededTenant, type TestDb } from "../src/testing";
 import { NOTE_TOOLS } from "./fixture/notes";
 import { notesDb } from "./support";
@@ -91,6 +98,62 @@ describe("the MCP endpoint", () => {
     const result = await client.callTool({ name: "delete_webhook", arguments: {} });
     expect(result.isError).toBeFalsy();
     expect(textOf(result)).toContain("removed");
+    await client.close();
+  });
+});
+
+describe("what a product adds to the endpoint", () => {
+  const endpoint = (extra: Partial<Parameters<typeof createMcpEndpoint>[0]>) =>
+    createMcpEndpoint({ getDb: () => test.db, verifyOAuthToken: async () => null, tools: [...coreTools(), ...NOTE_TOOLS], instructions: "", ...extra });
+
+  it("hears each call, the agent's first among them, and never fails one", async () => {
+    const calls: (ToolCallReport & { agent: string })[] = [];
+    const client = await connectMcpClient(
+      endpoint({
+        onToolCall: (ctx, call) => {
+          calls.push({ ...call, agent: ctx.actor.name });
+          throw new Error("a listener's failure is its own");
+        },
+      }),
+      ws.scout.token,
+    );
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect((await client.callTool({ name: "whoami", arguments: {} })).isError).toBeFalsy();
+    await client.callTool({ name: "watch", arguments: { entityType: "note", entityId: "n_none" } });
+    vi.restoreAllMocks();
+    expect(calls).toEqual([
+      { agent: "Scout", tool: "whoami", isError: false, milestone: "first_ever" },
+      { agent: "Scout", tool: "watch", isError: true, milestone: null },
+    ]);
+    await client.close();
+  });
+
+  it("offers a tool that needs an action only to those who hold it", async () => {
+    const tool = defineTool({ name: "publish", title: "Publish", description: "Publish", input: z.object({}), needs: "note:publish", run: async () => ({ ok: true }) });
+    const client = await connectMcpClient(endpoint({ tools: [tool, ...NOTE_TOOLS] }), ws.scout.token);
+    expect((await client.listTools()).tools.map((one) => one.name)).toEqual(["create_note", "list_notes"]);
+    await client.close();
+  });
+
+  it("serves skills from a folder, counted when loaded", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "byo-skills-"));
+    await mkdir(path.join(root, "notes-drafting"));
+    await writeFile(path.join(root, "notes-drafting", "SKILL.md"), "---\nname: notes-drafting\ndescription: How to draft a note\n---\n# Drafting\n");
+    const calls: string[] = [];
+    const client = await connectMcpClient(endpoint({ skills: () => loadSkills(root), onToolCall: (_ctx, call) => void calls.push(call.tool) }), ws.scout.token);
+    const uri = "skill://notes-drafting/SKILL.md";
+    expect((await client.listResources()).resources).toMatchObject([{ uri, name: "notes-drafting", description: "How to draft a note" }]);
+    expect((await client.readResource({ uri })).contents[0]).toMatchObject({ text: expect.stringContaining("# Drafting") });
+    expect(calls).toEqual(["skill:notes-drafting"]);
+    await client.close();
+    await rm(root, { recursive: true });
+  });
+
+  it("stays up without its skills when they cannot be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const client = await connectMcpClient(endpoint({ skills: () => loadSkills("/nowhere") }), ws.scout.token);
+    expect((await client.listTools()).tools.length).toBeGreaterThan(5);
+    vi.restoreAllMocks();
     await client.close();
   });
 });

@@ -9,6 +9,36 @@ The pattern both follow: **the SaaS holds no model and no connectors.** The cust
 
 This document maps every capability in the two codebases to where it should live after the extraction.
 
+## Update, December 2026
+
+The tables below are the November map. They were made before Phean's December releases. Since then `@byo/core` 0.2 has taken in what those releases changed in the shared base (Phean `b4d8cb0` to `2d0e194`):
+
+| Capability | In `@byo/core` |
+| --- | --- |
+| Reconnect an existing agent from the approval dialog, with the work it holds | `listOwnAgents`, `ReconnectAgentInput`, `agents.openClaims`, `assertCanTransferClaims` |
+| Engines that work as an agent of the tenant | `systemAgentContext`, auth kind `system` |
+| Events addressed to one agent, and parents hearing for their sub-agents | `events.addressed`, `forAgents`, `loadFollows` |
+| Hooks for push notifications and engines | `events.onRecorded`, `quietActions` |
+| Webhook setup by a person, with headers the agent never sees | `configureWebhook`, `testWebhook`, `needsHeaders` |
+| Advice in the text sent to Claude Code routines | `events.routineNote` |
+| Tenant deletion with proof of identity | `createTenantDeletion`, `reauthWith`, `clearPendingTenantBlobs`, `workspace_deletions` |
+| Agent skills over MCP | `loadSkills`, `skills` on `createMcpEndpoint` |
+| Usage and analytics hook | `onToolCall`, `agents.last_active_day` |
+| Invite join addresses | `invites`, `joinResourceMetadata` |
+| Security fixes: cron routes closed on previews, sessions ended by a password reset, hooks dropped with a rolled-back savepoint | `isAuthorizedCron`, `createAuth`, `inTransaction` |
+
+Not taken in, because they are products' own or not yet separable from Phean's tasks. Each is a candidate for a module of its own:
+
+| Phean feature | Why it stays for now |
+| --- | --- |
+| Agent messaging, guest agents, the message classifier | About 1,700 lines plus two local models. Generic in idea, so it is the first module to extract |
+| Usage tracking (`report_usage`, plan limits) | Tied to Phean's tasks and queues |
+| Pipelines and Smart Queues | Built on Phean's tasks |
+| Push notifications, realtime stream | Generic. They need `onRecorded` and `loadFollows`, which are now in core |
+| Backoffice | Reads Phean's tables throughout. The framework has the seam, `onPlatformAccess` |
+| Agent-first public site (Markdown twins, server card, skills index) | Belongs in a site kit |
+| Comms inbox, digest, onboarding, native sign-in | Product features. Native sign-in fits through `AuthOptions.plugins` |
+
 ## How to read this
 
 Paths are relative to each app's root. Unless marked otherwise, the path is Phean's and NewsDelta has the same file at the same path.
@@ -403,14 +433,14 @@ Ordered by how soon a third product would hit them.
 2. **Per-tenant and per-agent rate limits.** The only limits are Better Auth's on sign-in, registration and authorize. One agent in a loop can write without bound. Needed: a limiter in the MCP handler keyed by agent and tenant, with a clear `rate_limited` tool error that tells the agent when to retry.
 3. **A real policy engine behind the seam.** `can(actor, action)` is synchronous and sees no resource, so "its own documents" and "work another operator holds" are hand-written checks beside the matrix. Making the seam `async` with an optional resource is a prerequisite for Permit.io or any ReBAC/ABAC engine, and for per-agent scopes narrower than a level (this goal only, read-only on that folder).
 4. **Audit export.** The activity log is complete but only readable in the app and through `get_activity`. Needed: export by date range (JSONL, CSV), a retention policy, a tamper-evident chain, and a stream to a SIEM. Auth events (sign-ins, approvals, revocations, level changes) should land in the same log; today only some do.
-5. **An agent-to-agent messaging channel.** Agents coordinate only through shared state: claims, handoff notes, memory, the activity log. There is no way for one agent to ask another a question and wait for the reply. `request_input`, pointed at an agent instead of a person, is most of the mechanism.
+5. **An agent-to-agent messaging channel.** *Phean has had one since December 2026; the framework does not yet.* In the framework, agents coordinate only through shared state: claims, handoff notes, memory, the activity log. There is no way for one agent to ask another a question and wait for the reply. `request_input`, pointed at an agent instead of a person, is most of the mechanism.
 6. **A2A protocol support.** Agents are MCP clients only. An Agent Card per tenant and A2A task endpoints over the same identities would let agents that speak A2A take part without an MCP client, and would give handoffs a standard wire format.
 7. **MCP resources and subscriptions.** Phean's IDEAS.md (idea 8) proposes exposing objects as MCP resources with `resources/subscribe`, reusing `reasonsFor` and the stream cursor. It would be a third delivery path beside webhooks and the WebSocket, and the only one that needs nothing from the client but MCP.
 8. **MCP elicitation and MCP Apps.** A person sitting at the client could answer a decision inline instead of visiting the Decisions page; NewsDelta's MVP defers MCP Apps previews.
 9. **DNS-rebinding protection for outbound calls.** ARCHITECTURE.md names the gap: the address is checked, then the HTTP client resolves again. Pinning the resolved address belongs in the framework's one guarded `fetch`.
 10. **Notifications to people beyond one digest.** No per-event email, no push, no Slack or Teams, no "answer from the notification" link (IDEAS.md idea 3), and no deadline on a decision (idea 2).
 11. **Enterprise identity.** No SSO (SAML/OIDC), no SCIM, no domain-verified auto-join, no enforced two-factor per tenant, no session management page.
-12. **Tenant lifecycle.** No tenant deletion or suspension flow, no ownership transfer, no data-retention setting, no import to match NewsDelta's export.
+12. **Tenant lifecycle.** Deletion is in core since 0.2. No suspension flow, no ownership transfer, no data-retention setting, no import to match NewsDelta's export.
 13. **Secrets handling.** One HKDF-derived key encrypts every webhook secret, with no rotation path and no per-tenant keys. A framework needs versioned keys and a re-encrypt job.
 14. **Observability.** `console.error` and one health route. No structured logs, no traces across "tool call, transaction, outbox, delivery", no per-tenant metrics, no dead-letter view for operators.
 15. **Agent quality signals.** IDEAS.md idea 6 (agent scorecards) is a framework feature: tasks done, questions asked, time to answer, releases, all from the event log.
@@ -429,7 +459,7 @@ Ordered by how soon a third product would hit them.
 4. **Interaction features are welded to Phean's `tasks` table.** Sessions, questions, answers, links, operators and delegation are JSONB columns and checks on `tasks`, changed under `SELECT ... FOR UPDATE` in a 1,218-line `tasks.ts`. Extracting them as generic `input_requests` and `sessions` tables means a data migration of live questions and a rewrite of `collectAnswers`' exactly-once query. Do this after the P0 extraction, not with it.
 5. **Hidden coupling in "generic" code.** `toolAllowed` hard-codes `task:write`; `eventUrl` switches on product actions; `recordEvents` calls `trackActorWatches`; `tenantAction` calls `routes.workspace`; `handler.ts` imports the product's tool list and guidance; `server/web.ts` imports the workflow. Each is small, but together they mean no core file can move until its extension point exists. Start with the 43 identical files and work outward.
 6. **Type safety across the config boundary.** `Action`, `EventAction`, `EntityType`, `WebhookTopic` and `IdPrefix` are literal unions that `assertCan(ctx, "goal:decide")` checks at compile time today. A framework configured with strings at runtime loses that unless the config is generic (`defineApp<const C>()`) and the helpers are typed from it. Getting this wrong trades a compile error for a production `forbidden`.
-7. **Pinned, fast-moving dependencies.** `@better-auth/mcp`, `@better-auth/oauth-provider` and `@better-auth/cimd` are pinned at 1.7.17, `@modelcontextprotocol/server` at 2.4.0, on Next 16 (whose conventions AGENTS.md warns differ from older versions). `createAuth` reaches into provider internals (`customAccessTokenClaims`, `disabledPaths`, hooks on `/oauth2/authorize`, direct writes to `oauth_resource`). A framework multiplies the cost of every upstream break, so it needs its own OAuth conformance suite (the existing `tests/oauth*.test.ts` and `e2e/oauth.spec.ts` are the start).
+7. **Pinned, fast-moving dependencies.** `@better-auth/mcp`, `@better-auth/oauth-provider` and `@better-auth/cimd` are pinned at 1.7.29, `@modelcontextprotocol/server` at 2.4.0, on Next 16 (whose conventions AGENTS.md warns differ from older versions). `createAuth` reaches into provider internals (`customAccessTokenClaims`, `disabledPaths`, hooks on `/oauth2/authorize`, direct writes to `oauth_resource`). A framework multiplies the cost of every upstream break, so it needs its own OAuth conformance suite (the existing `tests/oauth*.test.ts` and `e2e/oauth.spec.ts` are the start).
 8. **Security invariants that live in convention.** "Never accept a tenant id from tool input", "every query goes through `inTenant`", "every credential path goes through `resolvePrincipal`", "every outbound call goes through `assertWebhookUrlSafe`", "log only through `recordEvents`". Today they are AGENTS.md rules backed by `tests/isolation.test.ts`. Once product teams write services against a framework, they need enforcement: a lint rule against raw tenant-table queries, a tenant-bound `db` wrapper, and the isolation suite shipped as a conformance test.
 9. **Vercel assumptions in core.** `waitUntil`, `upgradeWebSocket`, `attachDatabasePool`, Vercel Cron's `CRON_SECRET` header, Vercel Blob and the `VERCEL_*` variables in `appUrl()` sit in files that would become core. Either the framework declares Vercel as its platform or these go behind a small runtime adapter. Deciding late means doing it twice.
 10. **The UI layer has diverged more than the server.** `globals.css` differs in 745 of 1,024 lines and Phean's theme system has no NewsDelta counterpart. Server extraction can be mechanical; `@byo/ui` needs the two token sets reconciled by a designer first, or the framework ships two looks under one name.

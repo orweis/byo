@@ -14,7 +14,17 @@ export type UserRole = MemberRole | "platform_admin";
  */
 export type Actor =
   | { type: "user"; id: string; name: string; role: UserRole }
-  | { type: "agent"; id: string; name: string; role: AgentRole }
+  | {
+      type: "agent";
+      id: string;
+      name: string;
+      role: AgentRole;
+      /**
+       * Set only by `systemAgentContext`, never from a credential: the deployment itself, working as
+       * an agent of the tenant (running a pipeline, say), so its changes read as an agent's work.
+       */
+      system?: true;
+    }
   | { type: "system"; id: string; name: string; role: "system" };
 
 export type Role = Actor["role"];
@@ -38,15 +48,33 @@ export interface Ctx {
 }
 
 /**
+ * A person acting on their own account rather than in a tenant (their notification devices, say). It
+ * is built only from a verified session, so no agent ever holds one; anything about a tenant still
+ * goes through a `Ctx`.
+ */
+export interface PersonCtx {
+  db: Db;
+  person: { id: string; name: string };
+}
+
+export function personContext(db: Db, person: { id: string; name: string }): PersonCtx {
+  return { db, person: { id: person.id, name: person.name } };
+}
+
+/**
  * Runs `fn` in one database transaction; the callback receives a context bound to it. Hooks queued
  * with `onCommit` run after the outermost transaction commits, and never if it rolls back.
  */
 export async function inTransaction<T>(ctx: Ctx, fn: (tx: Ctx) => Promise<T>): Promise<T> {
-  // Nested: a savepoint inside the outer transaction, whose commit is the one that counts.
-  if (ctx.afterCommit) return ctx.db.transaction((db) => fn({ ...ctx, db: db as unknown as Db }));
   const hooks: CommitHook[] = [];
   const result = await ctx.db.transaction((db) => fn({ ...ctx, db: db as unknown as Db, afterCommit: (hook) => hooks.push(hook) }));
-  for (const hook of hooks) hook(ctx.db);
+  // Nested: a savepoint inside the outer transaction, whose commit is the one that counts. Its hooks
+  // join the outer ones only once the savepoint is released, so work a caller caught and rolled back
+  // queues nothing.
+  for (const hook of hooks) {
+    if (ctx.afterCommit) ctx.afterCommit(hook);
+    else hook(ctx.db);
+  }
   return result;
 }
 

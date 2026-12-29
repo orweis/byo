@@ -49,12 +49,12 @@ flowchart LR
 | `@byo/core/product` | `defineProduct`, the product config. See [PRODUCT-CONFIG.md](PRODUCT-CONFIG.md) |
 | `@byo/core/lib` | Client-safe vocabulary: `CORE_ACTIONS`, the last-tenant cookie, roles and agent levels, `grantableLevels`, agent status and lifetimes, `TENANT_SLUG_PATTERN`, `slugify`, dates, `ActionState`, the OAuth consent helpers, two-factor helpers |
 | `@byo/core/db` | `createDatabase(schema)` (`getDb`, `lazyDb`, `createDb`), Postgres or PGlite from one `DATABASE_URL`, advisory-locked migrations, `pingDatabase`, `patchOf`, `publicColumns`, `newId(prefix)`, full-text search helpers |
-| `@byo/core/schema` | Better Auth's tables plus the framework's: `agents`, `events`, `watches`, `webhooks`, `webhook_deliveries`, `realtime_streams`, `document_blobs`. Column helpers: `tenantId()`, `timestamps`, `createdBy`, `searchVector` |
-| `@byo/core/domain` | `service`, `Ctx`, `inTransaction`/`onCommit`, `inTenant`/`tenantRow`, `DomainError`, `can`/`assertCan`, `recordEvents`, `listActivity`, and the agents services (keys, OAuth approval and renewal, sub-agents, revocation, standing). Also webhooks and watches services, tenants and members |
-| `@byo/core/auth` | `createAuth` and `lazyAuth`: Better Auth with organizations, an OAuth 2.1 server for MCP (DCR and CIMD), two-factor, account linking, and database rate limits. Also `deploymentVerifier`, the approval-dialog helpers (`readConsentRequest`, `completeConsent`), and the metadata routes |
-| `@byo/core/mcp` | `defineTool`, `serviceTool`, `createMcpEndpoint` (one server per access level, `actingAs`, per-tenant URLs), `coreTools()`, `withUrls` |
+| `@byo/core/schema` | Better Auth's tables plus the framework's: `agents`, `events`, `watches`, `webhooks`, `webhook_deliveries`, `realtime_streams`, `document_blobs`, `workspace_deletions`. Column helpers: `tenantId()`, `timestamps`, `createdBy`, `searchVector` |
+| `@byo/core/domain` | `service`, `Ctx`, `inTransaction`/`onCommit`, `inTenant`/`tenantRow`, `DomainError`, `can`/`assertCan`, `recordEvents`, `listActivity`, and the agents services (keys, OAuth approval and renewal, sub-agents, revocation, standing). Also webhooks and watches services, tenants and members, tenant deletion, `systemAgentContext` for engines that work as an agent, and rate limits |
+| `@byo/core/auth` | `createAuth` and `lazyAuth`: Better Auth with organizations, an OAuth 2.1 server for MCP (DCR and CIMD), two-factor, account linking, and database rate limits. Also `reauthWith` (proof of identity before something that cannot be undone), `deploymentVerifier`, the approval-dialog helpers (`readConsentRequest`, `completeConsent`), and the metadata routes |
+| `@byo/core/mcp` | `defineTool`, `serviceTool`, `createMcpEndpoint` (one server per access level, `actingAs`, per-tenant URLs, join addresses), agent skills (`loadSkills`), `coreTools()`, `withUrls` |
 | `@byo/core/webhooks` | Signing (HMAC-SHA256, `t=…,v1=…`), AES-GCM secret storage, SSRF guard, routing, the outbox dispatcher, Claude Code routine Fire URLs |
-| `@byo/core/next` | `createWebRuntime`: sessions (`hasSessionCookie` and `getSessionIfReachable` for public and sign-in pages), `requireTenant`, `ownMemberships`, `personContext`, `openLastTenant` for `/w`, `tenantAction` and membership operations. Also `formToInput`, `attempt`, `orNotFound`, and the route factories `healthRoute` and `webhookDispatchRoute` |
+| `@byo/core/next` | `createWebRuntime`: sessions (`hasSessionCookie` and `getSessionIfReachable` for public and sign-in pages), `requireTenant`, `ownMemberships`, `personContext`, `openLastTenant` for `/w`, `tenantAction` and membership operations. Also `formToInput`, `attempt`, `orNotFound`, and the route factories `healthRoute` and `webhookDispatchRoute`, and `isAuthorizedCron` |
 | `@byo/core/eslint` | `byoBoundaries()`: the flat-config rules that keep the database out of pages, components and `src/lib` |
 | `@byo/core/storage` | `blobStore(ctx)`: private Vercel Blob, or the database |
 | `@byo/core/testing` | `createTestDb`, `seedWorkspace` (an owner and two connected agents), `connectMcpClient`, `dataOf` |
@@ -76,6 +76,8 @@ Expected failures are `DomainError`s (`invalid`, `not_found`, `forbidden`, `conf
 | --- | --- |
 | OAuth (main path) | The client knows only the URL. It reads the protected-resource metadata, registers itself (DCR, or a CIMD document), and sends the person to `/oauth/approve`. The person picks a name, a tenant, a level (`read`, `write`, `admin`, up to what their role can grant) and a lifetime (1 to 365 days, no "never"). The token is a one-hour JWT bound to the URL the client connected to. Its only claim BYO reads is `agent_id` |
 | Fixed key | `<prefix>` plus 256 random bits, shown once and stored as a SHA-256 hash. Write level, no expiry. Owners and admins issue them, for bots that cannot open a browser |
+| Reconnecting | The approval dialog lists the person's agents, with who works and how much each holds. Picking one renews that row, so its history and work stay |
+| Join address | `/mcp/join/<token>`, for a product with `invites`. The agent connects through someone's invite, and the approval accepts it |
 | Sub-agents | One level deep. An agent issues keys for its workers (`create_subagent`), or workers share the parent's credential and name themselves. Revoking the parent revokes them all |
 
 ## Events and webhooks
@@ -101,8 +103,13 @@ The product decides who hears what through `events` in its config:
 - **`related`** adds reasons for events about nearby objects ("a task in a goal you watch").
 - **`direct`** adds reasons an agent hears an event whatever it watches ("a person answered your question").
 - **`stickyWatchReasons`** keeps a watch delivering every later change ("a task you handed off").
+- **`addressed`** sends an event to the one agent it names, whatever that agent subscribes to ("a task handed to you").
+
+A sub-agent rarely has a webhook, so its parent hears what is addressed to it and what it follows for a sticky reason. The delivery names the sub-agents in `forAgents`.
 
 A webhook with scope `all` hears everything in its topics. Delivery is at least once and ordered per webhook. Failures back off from 30 seconds up to 6 hours, and a webhook is disabled after 12 failures in a row. Every URL is checked against private addresses at registration and again before each send.
+
+An agent that needs a header it must not see (a receiver's own token) registers with `needsHeaders`. Nothing is sent until a person fills the value in on the agent's webhook page (`configureWebhook`), and the value is never shown again.
 
 ## Storage
 

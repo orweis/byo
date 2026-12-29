@@ -2,6 +2,8 @@
 export interface ActionState {
   status: "idle" | "success" | "error";
   message?: string;
+  /** On an error the domain raised, its code ("forbidden", "conflict"), so a form can react to the kind and not the words. */
+  code?: string;
   data?: Record<string, unknown>;
   /** Changes on every completed submission, so forms can reset after success. */
   at?: number;

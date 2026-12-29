@@ -8,6 +8,13 @@
       "when": 1795097335673,
       "tag": "0000_gigantic_banshee",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798575177479,
+      "tag": "0001_december_sync",
+      "breakpoints": true
     }
   ]
 }

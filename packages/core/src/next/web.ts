@@ -9,16 +9,16 @@ import { z } from "zod";
 import type { Auth, Session } from "../auth/auth";
 import { appUrl, platformAdminEmails } from "../config";
 import type { Db } from "../db/client";
-import type { Ctx, Tenant } from "../domain/context";
+import { personContext as accountContext, type Ctx, type Tenant } from "../domain/context";
 import { isDomainError } from "../domain/errors";
 import { recordEvent } from "../domain/events";
 import { assertCan } from "../domain/policy";
 import { CreateTenantInput } from "../domain/schemas";
-import { parseInput, service, type ServiceFn } from "../domain/service";
+import { parseInput, service, type PersonServiceFn, type ServiceFn } from "../domain/service";
 import { findTenantBySlug, listAllTenants, listMemberships, userContext, type Membership } from "../domain/tenants";
 import type { ActionState } from "../lib/action-state";
 import { isTenantSlug, lastTenantCookieName } from "../lib/last-tenant";
-import { INVITABLE_ROLES } from "../lib/permissions";
+import { INVITABLE_ROLES, toMemberRole, type MemberRole } from "../lib/permissions";
 import { product } from "../product";
 import { formToInput } from "./forms";
 
@@ -59,7 +59,7 @@ export async function attempt<T>(fn: () => Promise<T>): Promise<Attempt<T>> {
   } catch (error) {
     const message = expectedErrorMessage(error);
     if (message === null) throw error;
-    return { ok: false, state: { status: "error", message, at: Date.now() } };
+    return { ok: false, state: { status: "error", message, ...(isDomainError(error) && { code: error.code }), at: Date.now() } };
   }
 }
 
@@ -97,9 +97,15 @@ export interface WebRuntimeOptions {
   getDb: () => Db;
   /** The form field that carries the tenant's slug in server actions. Default "workspace". */
   tenantField?: string;
+  /**
+   * Decides whether a platform admin may open a tenant they do not belong to; without it, any may, to
+   * read. Throw, redirect or call `notFound()` to refuse (an admin without two-factor, say), and
+   * record the visit here if the product keeps an audit trail.
+   */
+  onPlatformAccess?: (viewer: Viewer, tenant: Tenant) => Promise<void> | void;
 }
 
-export function createWebRuntime({ auth, getDb, tenantField = "workspace" }: WebRuntimeOptions) {
+export function createWebRuntime({ auth, getDb, tenantField = "workspace", onPlatformAccess }: WebRuntimeOptions) {
   const getSession = cache(async () => {
     // In this order: prerendering stops at headers(), and reading auth.api first would build the provider, which opens the database.
     const requestHeaders = await headers();
@@ -188,7 +194,10 @@ export function createWebRuntime({ auth, getDb, tenantField = "workspace" }: Web
     let membership = viewer.memberships.find((candidate) => candidate.tenant.slug === slug);
     if (!membership && viewer.platformAdmin) {
       const tenant = await findTenantBySlug(getDb(), slug);
-      if (tenant) membership = { tenant, role: "platform_admin" };
+      if (tenant) {
+        await onPlatformAccess?.(viewer, tenant);
+        membership = { tenant, role: "platform_admin" };
+      }
     }
     if (!membership) notFound();
     return { ctx: userContext(getDb(), membership, viewer.user), viewer, membership };
@@ -214,6 +223,20 @@ export function createWebRuntime({ auth, getDb, tenantField = "workspace" }: Web
     };
   }
 
+  /**
+   * `tenantAction` for a service on the signed-in person's own account (`personService`): the person
+   * comes from the session, the fields from the form, and `path` (the account page) is refreshed.
+   */
+  function personAction<S extends z.ZodObject, O>(fn: PersonServiceFn<S, O>, { path, success }: { path: string; success?: string | ((output: O) => string) }) {
+    return async (_previous: ActionState, formData: FormData): Promise<ActionState> => {
+      const user = await requireUser();
+      const result = await attempt(() => fn(accountContext(getDb(), user), formToInput(formData, fn.schema) as z.input<S>));
+      if (!result.ok) return result.state;
+      revalidatePath(path);
+      return { status: "success", message: typeof success === "function" ? success(result.value) : success, at: Date.now() };
+    };
+  }
+
   /*
    * Membership lives in Better Auth's organization plugin, so these call its API with the caller's
    * session. The product's policy is checked first so rules and messages match the rest of the app.
@@ -230,7 +253,7 @@ export function createWebRuntime({ auth, getDb, tenantField = "workspace" }: Web
     assertCan(ctx, "member:manage");
     const invitation = await auth.api.createInvitation({ body: { email, role, organizationId: ctx.tenant.id }, headers: await headers() });
     await recordEvent(ctx, { action: "member.invited", entityType: "member", entityId: invitation.id, summary: `invited ${email} as ${role}` });
-    return { id: invitation.id, email };
+    return { id: invitation.id, email, role };
   });
 
   const cancelInvitation = service(InvitationRefInput, async (ctx, { invitationId }) => {
@@ -246,11 +269,11 @@ export function createWebRuntime({ auth, getDb, tenantField = "workspace" }: Web
   });
 
   /** Joins the invited tenant; Better Auth checks the invitation is pending and addressed to this user. */
-  async function acceptInvitation(input: unknown): Promise<{ organizationId: string }> {
+  async function acceptInvitation(input: unknown): Promise<{ organizationId: string; role: MemberRole }> {
     const { invitationId } = parseInput(InvitationRefInput, input);
     const result = await auth.api.acceptInvitation({ body: { invitationId }, headers: await headers() });
     if (!result) throw new Error("Better Auth did not return the accepted invitation");
-    return { organizationId: result.invitation.organizationId };
+    return { organizationId: result.invitation.organizationId, role: toMemberRole(result.invitation.role) };
   }
 
   return {
@@ -267,6 +290,7 @@ export function createWebRuntime({ auth, getDb, tenantField = "workspace" }: Web
     visibleTenants,
     requireTenant,
     tenantAction,
+    personAction,
     createTenant,
     inviteMember,
     cancelInvitation,
