@@ -18,7 +18,7 @@ export interface EventRouting {
   /**
    * Entity types agents follow (`watches.entity_type`): acting on one makes the acting agent a
    * watcher of it. Empty means the product has no watches: every listener hears its topics
-   * workspace-wide (NewsDelta's shared newsroom desk).
+   * workspace-wide (one shared desk).
    */
   watchedEntityTypes: readonly string[];
   /**
@@ -80,28 +80,28 @@ export interface RoutedEvent {
 }
 
 export interface ProductConfig<A extends string = string> {
-  /** Display name, as people read it: "Phean", "NewsDelta". */
+  /** Display name, as people read it: "Phean". */
   name: string;
   /** Lowercase identifier: MCP server name, webhook payload type (`<id>.events`), key derivation salt. */
   id: string;
   version: string;
-  /** Prefix of fixed agent keys ("phn_", "ndx_"). Ends in an underscore. */
+  /** Prefix of fixed agent keys ("phn_"). Ends in an underscore. */
   tokenPrefix: string;
   /** Prefix of the product's HTTP headers ("Phean" gives Phean-Signature, Phean-Agent-Name, ...). */
   headerPrefix: string;
   /** Prefix of the product's environment variables ("PHEAN" gives PHEAN_WEBHOOK_KEY, ...). */
   envPrefix: string;
-  /** What a tenant is called in messages agents and people read: "workspace", "newsroom". */
+  /** What a tenant is called in messages agents and people read: "workspace", "notebook". */
   tenantNoun: string;
   /** Every action the product authorizes, including the framework's `CORE_ACTIONS`. */
   actions: readonly A[];
   /** Which actions each role holds. Must include every role in `POLICY_ROLES`. */
   permissions: PermissionMatrix<A>;
-  /** The action that lets an actor read the tenant ("workspace:read", "newsroom:read"). */
+  /** The action that lets an actor read the tenant ("workspace:read", "notes:read"). */
   readAction: A;
   /**
    * The action that lets an agent call a tool that is not read-only. Read agents lack it, so their
-   * MCP server lists only read-only tools ("task:write" in Phean, "story:write" in NewsDelta).
+   * MCP server lists only read-only tools ("task:write" in Phean).
    */
   writeAction: A;
   /** Messages for refusals, by action, so an agent learns what to do instead. */
@@ -151,7 +151,7 @@ export interface ProductPaths {
   signIn?: string;
   /** A tenant's home. Default `/w/<slug>`. */
   tenant?: (slug: string) => string;
-  /** The list of the viewer's tenants. Default `/<tenantNoun>s` ("/workspaces", "/newsrooms"). */
+  /** The list of the viewer's tenants. Default `/<tenantNoun>s` ("/workspaces", "/notebooks"). */
   tenants?: string;
   /** The way into the app: the last tenant opened, or the list (`openLastTenant`). Default `/w`. */
   app?: string;

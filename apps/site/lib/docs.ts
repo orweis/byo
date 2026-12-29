@@ -5,9 +5,9 @@ import path from "node:path";
 export const DOCS = [
   { slug: "getting-started", file: "GETTING-STARTED.md", title: "Getting started", blurb: "Build Notes, the smallest BYO product, step by step." },
   { slug: "architecture", file: "ARCHITECTURE.md", title: "Architecture", blurb: "The five rules, the packages, and how a request flows." },
-  { slug: "product-config", file: "PRODUCT-CONFIG.md", title: "Product config", blurb: "Every field of defineProduct, with Phean's and NewsDelta's values." },
-  { slug: "features", file: "FEATURES.md", title: "Feature map", blurb: "Every capability in the two source products, classified and prioritised." },
-  { slug: "migration", file: "MIGRATION.md", title: "Migration plan", blurb: "How Phean and NewsDelta move onto BYO, with schema proofs." },
+  { slug: "product-config", file: "PRODUCT-CONFIG.md", title: "Product config", blurb: "Every field of defineProduct, with Phean's values." },
+  { slug: "features", file: "FEATURES.md", title: "Feature map", blurb: "Phean's capabilities, classified and prioritised." },
+  { slug: "migration", file: "MIGRATION.md", title: "Migration plan", blurb: "How Phean moves onto BYO, with its schema proof." },
 ] as const;
 
 export type Doc = (typeof DOCS)[number];

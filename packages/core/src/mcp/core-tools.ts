@@ -8,7 +8,7 @@ import { can } from "../domain/policy";
 import { defineTool, serviceTool, type McpTool, type ToolContext } from "./tool";
 
 export interface CoreToolOptions {
-  /** Extra fields `whoami` returns (the board's stages, the newsroom's profile). */
+  /** Extra fields `whoami` returns (the board's stages). */
   whoami?: (ctx: ToolContext) => Promise<Record<string, unknown>> | Record<string, unknown>;
   /** Leave out tools the product replaces with its own. */
   exclude?: readonly string[];

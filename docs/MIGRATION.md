@@ -1,36 +1,35 @@
-# Moving Phean and NewsDelta onto BYO
+# Moving Phean onto BYO
 
-Both products already run the BYO architecture. NewsDelta is a fork of Phean: 43 shared files are byte-identical and about 60 more differ only in product nouns (see [FEATURES.md](FEATURES.md)). Moving them onto `@byo/core` deletes that duplication. Neither product changes behaviour.
+Phean already runs the BYO architecture: the framework was extracted from it (see [FEATURES.md](FEATURES.md)). Moving it onto `@byo/core` deletes the duplicate code. Phean does not change behaviour.
 
 This plan is written so each step ships on its own, with `pnpm check` and `pnpm test:e2e` green after every PR.
 
 ## What has been shown already
 
-The checks below run against the real repositories, not a sketch.
+The checks below run against the real repository, not a sketch.
 
-- **The schemas are compatible.** Each product's own tables were combined with `@byo/core/schema` and drizzle-kit was run against the product's committed migration history. The generated diffs are in [`docs/migration/`](migration/).
+- **The schemas are compatible.** Phean's own tables were combined with `@byo/core/schema` and drizzle-kit was run against Phean's committed migration history. The generated diff is in [`docs/migration/`](migration/).
   - **Phean** (`2d0e194`, 34 migrations, 57 tables) needs one additive statement, [`ALTER TYPE actor_type ADD VALUE 'system'`](migration/phean-0035_byo_core.sql). The other framework tables, `workspace_deletions` included, are already Phean's, column for column and index for index.
-  - **NewsDelta** (`d72e763`) needs [additive DDL only](migration/newsdelta-0002_byo_core.sql): the tables and columns for two-factor, `watches`, `realtime_streams`, `document_blobs`, `workspace_deletions`, `webhooks.scope` and `missing_header_names`, `webhook_deliveries.for_agents`, `agents.last_active_day`, `session.signed_in_at`, and the `system` auth kind. Plus one data fix: `UPDATE webhooks SET scope = 'all'`, because NewsDelta has no watches and its webhooks hear the whole newsroom.
-  - Both full histories, with these files at the end, apply cleanly to an empty Postgres (PGlite), and drizzle-kit then finds nothing left to generate.
+  - The full history, with this file at the end, applies cleanly to an empty Postgres (PGlite), and drizzle-kit then finds nothing left to generate.
 - **Event routing is the same for Phean.** Phean's `routeEvent` and the framework's, given the config in Phase 1, were run on 300,000 random events covering all 99 of Phean's actions, with random watches, topics, scopes and sub-agents. They never disagreed on a reason, a recipient or a named sub-agent.
-- **Persistent identifiers stay the same.** These are written into stored data, so changing them would break existing deployments. BYO derives each from the product config, and each product keeps its current value:
+- **Persistent identifiers stay the same.** These are written into stored data, so changing them would break existing deployments. BYO derives each from the product config, and Phean keeps its current value:
 
-  | Identifier | Derived from | Phean | NewsDelta |
-  | --- | --- | --- | --- |
-  | HKDF salt and info for stored webhook secrets | `id` | `phean` | `newsdelta` |
-  | OAuth level scopes | `id` | `phean:read` and so on | `newsdelta:read` and so on |
-  | Key prefix | `tokenPrefix` | `phn_` | `ndx_` |
-  | Header names | `headerPrefix` | `Phean-Signature` and so on | `NewsDelta-Signature` and so on |
-  | Environment variables | `envPrefix` | `PHEAN_*` | `NEWSDELTA_*` |
-  | The tenant's key in webhook payloads | `tenantNoun` | `workspace` | `newsroom` |
-  | The last-tenant cookie | `id`, `tenantNoun` | `phean-workspace` | `newsdelta-newsroom` |
+  | Identifier | Derived from | Phean |
+  | --- | --- | --- |
+  | HKDF salt and info for stored webhook secrets | `id` | `phean` |
+  | OAuth level scopes | `id` | `phean:read` and so on |
+  | Key prefix | `tokenPrefix` | `phn_` |
+  | Header names | `headerPrefix` | `Phean-Signature` and so on |
+  | Environment variables | `envPrefix` | `PHEAN_*` |
+  | The tenant's key in webhook payloads | `tenantNoun` | `workspace` |
+  | The last-tenant cookie | `id`, `tenantNoun` | `phean-workspace` |
 
   Existing secrets still decrypt, existing tokens still verify, and existing receivers still find their headers.
-- **The behaviour is covered by tests.** `@byo/core` runs 85 tests on in-memory PGlite through its "Notes" fixture product. They cover keys, OAuth approval and renewal, an approver leaving, sub-agents (issued, header-named and `actingAs`), routing and signed dispatch, tenant isolation, and the MCP endpoint end to end, including Read-level tool lists refusal at another tenant's URL, webhook setup, skills, join addresses, tenant deletion and the cron guard.
+- **The behaviour is covered by tests.** `@byo/core` runs 85 tests on in-memory PGlite through its "Notes" fixture product. They cover keys, OAuth approval and renewal, an approver leaving, sub-agents (issued, header-named and `actingAs`), routing and signed dispatch, tenant isolation, and the MCP endpoint end to end, including Read-level tool lists, refusal at another tenant's URL, webhook setup, skills, join addresses, tenant deletion and the cron guard.
 
 ## How the products consume BYO
 
-- **The dependency.** Phean is a public repository that people install and host themselves, and this one is private, so a git dependency would break `pnpm install` for them, for CI and for Vercel. Before Phase 1, either publish `@byo/core` to npm (preferred: real versions, and this repository can stay private), or make this repository public and depend on `"github:orweis/byo#<tag>&path:/packages/core"`, which pnpm installs correctly. Going public first needs a pass over these documents, which describe NewsDelta's internals, and NewsDelta is private.
+- **The dependency.** Add `"@byo/core": "github:orweis/byo#<tag>&path:/packages/core"`. pnpm installs a package from a subdirectory of a git repository.
 - **TypeScript source.** BYO ships TypeScript source, not built JavaScript. Add `transpilePackages: ["@byo/core"]` to `next.config.ts`. Vitest and tsx read the source directly.
 - **One config module.** Each product adds `src/byo.ts`, which calls `defineProduct({...})` (see [PRODUCT-CONFIG.md](PRODUCT-CONFIG.md)). Server entry points import it: route files, `server/actions.ts`, scripts, and the vitest `setupFiles`.
 - **Local development across repos.** Set `"@byo/core": "link:../byo/packages/core"` while changing both sides, and never commit it.
@@ -41,9 +40,9 @@ The checks below run against the real repositories, not a sketch.
 
 - [x] Extract the core: db, schema, domain kernel, agents, policy, events, webhooks, MCP, auth, Next adapters, storage, testing.
 - [x] Take in what Phean changed in the shared base up to `2d0e194`.
-- [x] Produce the schema-compatibility diffs for both products.
+- [x] Produce the schema-compatibility diff for Phean.
 - [x] CI runs `pnpm check` and the site build.
-- [ ] Make the package installable by the public (see above), create `main`, and tag `v0.2.0`.
+- [ ] Make this repository public, create `main`, and tag `v0.2.0`.
 
 ### Phase 1: Phean adopts the kernel (no behaviour change)
 
@@ -81,24 +80,9 @@ About 5,000 lines of Phean's server code go, out of 26,000. The product itself (
 
 **Before each merge:** `pnpm check`, `pnpm test:e2e`, and on the preview: sign in, connect a new agent, reconnect an old one, receive a signed webhook. **After it:** an agent connected before the release still works without approving again, and the webhook failure rate in the backoffice is flat for a day. **Going back:** revert the PR. No step changes stored data, and the one schema change is an unused enum value the old code ignores.
 
-### Phase 2: NewsDelta adopts the kernel
+### Phase 2: second-pass modules (P1)
 
-1. **Dependency and `src/byo.ts`.**
-   - `readAction: "newsroom:read"`, `writeAction: "story:write"`, `tenantNoun: "newsroom"`.
-   - `events.topics` is `["inbox", "requests", "newsroom", "stories"]`, `watchedEntityTypes: []` and `defaultScope: "all"`.
-   - `scopeAllReasons: (topics) => topics.map((t) => "topic:" + t)` keeps today's delivery reasons byte for byte.
-2. **Schema.** Replace `db/schema/core.ts` and `auth.ts` with `@byo/core/schema`. Generate, then apply [`newsdelta-0002_byo_core.sql`](migration/newsdelta-0002_byo_core.sql), including the `scope = 'all'` backfill.
-3. **The rest.** Follow Phase 1, steps 3 to 8.
-4. **Fixes NewsDelta gains for free.** These are already in Phean:
-   - One sub-agent per name: `resolveNamedSubagent` reuses an issued sub-agent of the same name.
-   - The two-factor challenge after a provider sign-in.
-   - Account linking.
-   - `tokensNotBefore` checks on renewal.
-5. **Watches stay off.** `register_webhook` still works: with no watchable types, routing gives every agent its topics and the `watch` tools are not listed.
-
-### Phase 3: second-pass modules (P1)
-
-These modules are generic but used by only one product today. They move once Phase 2 has landed:
+These modules are generic but still live in Phean. They move once Phase 1 has landed:
 
 | Module | Today | Extraction |
 | --- | --- | --- |
@@ -111,14 +95,12 @@ These modules are generic but used by only one product today. They move once Pha
 | Resume sessions (`AgentSession`, `isResumeUrl`, `OutsideLink`) | Phean | `@byo/core/lib/sessions` plus UI |
 | Documents and the blob store | Phean | `blobStore` is extracted. Next come `documents` with `attachedTo` and its MCP tools |
 | Memory (`remember`, `recall`, `forget`) | Phean | Optional module |
-| UI primitives (`components/ui/*`, `ActionForm`, `ActionButton`, `Card`, `Popover`, `StatusRegion`, approve-agent dialog, Agents page) | Both, identical or renamed | `@byo/ui`, themed through CSS tokens. Each product keeps its own palette |
-| Share links and public pages (`/s/[token]`) | NewsDelta | `@byo/core/sharing` |
-| Export (`/w/[slug]/export`) | NewsDelta | `@byo/core/export`: tenant data as JSON, including the framework's tables |
+| UI primitives (`components/ui/*`, `ActionForm`, `ActionButton`, `Card`, `Popover`, `StatusRegion`, approve-agent dialog, Agents page) | Phean | `@byo/ui`, themed through CSS tokens. Each product keeps its own palette |
 | Digest email | Phean | Optional module over `events` |
-| e2e helpers (`e2e/support/*`) | Both | `@byo/core/e2e` |
+| e2e helpers (`e2e/support/*`) | Phean | `@byo/core/e2e` |
 | Public site kit: `robots.ts`, `sitemap.ts`, JSON-LD (`server/site-schema.ts`), `llms.txt`, a markdown blog with RSS (`server/blog.ts`), and a test that keeps public pages off the database (`tests/site.test.ts`) | Phean (added 20 to 22 Nov) | `@byo/core/site`: builders that take the product's name, URL and pages. Every BYO product needs agent-readable docs (`llms.txt`) and a landing page that survives a database outage |
 
-### Phase 4: new framework features (P2)
+### Phase 3: new framework features (P2)
 
 See the gaps in [FEATURES.md](FEATURES.md). The ones that matter most for new BYO products:
 
@@ -134,8 +116,7 @@ See the gaps in [FEATURES.md](FEATURES.md). The ones that matter most for new BY
 | --- | --- |
 | Changing a persistent identifier (HKDF salt, scopes, prefixes) by accident | Each is derived from config and tested. The table above is the contract, and changing `id` after launch is documented as breaking |
 | Two migration histories over the same tables | Products keep their own `drizzle/`. BYO never ships migrations to products, only schema, and drizzle-kit diffs it. Proven above |
-| `next` major versions differ between products (Phean 16.5.0, NewsDelta 16.4.4) | `next` is an optional peer `>=16.4`. Align both before Phase 2 |
-| Better Auth plugin set fixed by BYO | BYO pins the versions Phean uses (1.7.29) and takes more plugins through `AuthOptions.plugins`. NewsDelta upgrades in Phase 2 |
+| Better Auth plugin set fixed by BYO | BYO pins the versions Phean uses (1.7.29) and takes more plugins through `AuthOptions.plugins`. |
 | Behaviour drift during the swap | Each product's existing suites stay unchanged and must pass after each step |
 | Phean keeps moving while it migrates | Eight small PRs in order, no long-lived branch, and the rule on where a fix goes |
 | Process-wide product config | One deployment is one product. Tests set it in `setupFiles`. `product()` throws a clear error when an entry point forgot to import `src/byo.ts` |

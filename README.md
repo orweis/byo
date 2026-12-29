@@ -4,7 +4,7 @@
 
 A BYO product holds no model and no connectors. Your customer's own agent (Claude Code, Cursor, a bot on their server) connects to your product over remote MCP and does the work. Your product provides what an agent can't carry itself: shared multi-tenant state, a web interface where people watch and decide, identity and permissions for both people and agents, and a way to wake agents when something changes.
 
-BYO is extracted from two production products that share one skeleton: [Phean](https://github.com/orweis/phean), a task and goal ledger for agents, and [NewsDelta](https://github.com/orweis/newsdelta), a bring-your-own-agent newsroom.
+BYO is extracted from [Phean](https://github.com/orweis/phean), a task and goal ledger for agents that runs in production.
 
 ## What you get
 
@@ -27,10 +27,10 @@ BYO is extracted from two production products that share one skeleton: [Phean](h
 | [`packages/core`](packages/core) | `@byo/core`, the framework (TypeScript source, 85 tests) |
 | [`apps/site`](apps/site) | The marketing site and documentation (Next.js, static export) |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | How BYO works, and the five rules |
-| [`docs/FEATURES.md`](docs/FEATURES.md) | The feature map: every capability in Phean and NewsDelta, classified, with the extension points |
+| [`docs/FEATURES.md`](docs/FEATURES.md) | The feature map: Phean's capabilities, classified, with the extension points |
 | [`docs/PRODUCT-CONFIG.md`](docs/PRODUCT-CONFIG.md) | `defineProduct` reference |
 | [`docs/GETTING-STARTED.md`](docs/GETTING-STARTED.md) | Build a product (Notes) step by step |
-| [`docs/MIGRATION.md`](docs/MIGRATION.md) | The plan for Phean and NewsDelta to build on BYO, with schema-compatibility proofs |
+| [`docs/MIGRATION.md`](docs/MIGRATION.md) | The plan for Phean to build on BYO, with its schema-compatibility proof |
 
 ## Develop
 

@@ -7,7 +7,7 @@ BYO is a framework for **Bring Your Own agent** SaaS products. In such a product
 - identity and authorization for both people and agents
 - coordination between agents, and a way to wake them when something changes
 
-BYO was extracted from [Phean](https://github.com/orweis/phean) (a task and goal ledger for agents) and its fork [NewsDelta](https://github.com/orweis/newsdelta) (a personal newsroom). The rules below were proven in both products first.
+BYO was extracted from [Phean](https://github.com/orweis/phean), a task and goal ledger for agents. The rules below were proven there first.
 
 ```mermaid
 flowchart LR

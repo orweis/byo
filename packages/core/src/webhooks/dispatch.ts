@@ -118,7 +118,7 @@ export interface WebhookPayload {
   type: string;
   deliveryId: string;
   webhookId: string;
-  /** The tenant, under the product's `tenantNoun` ("workspace", "newsroom"): receivers read it by that key. */
+  /** The tenant, under the product's `tenantNoun` ("workspace", "notebook"): receivers read it by that key. */
   [tenantNoun: string]: unknown;
   agent: { id: string; name: string };
   sentAt: string;
