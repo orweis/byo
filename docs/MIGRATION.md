@@ -59,7 +59,7 @@ While Phase 1 is under way, a fix to a file that has not moved yet goes to Phean
    - `events.quietActions` from `WAKE_ACTIONS`; `events.routineNote` from the retry text in `webhooks/routines.ts`.
    - `agents.openClaims` from the claimed-task count; `invites` from the `phi_` tokens in `domain/invite-tokens.ts`.
    - The parity test runs both `routeEvent`s on random events, as above, until step 5 deletes Phean's.
-2. **Schema.** `db/schema/auth.ts` and the framework tables of `db/schema/domain.ts` and `backoffice.ts` become `@byo/core/schema`. `pnpm db:generate` must produce exactly [`phean-0035_byo_core.sql`](migration/phean-0035_byo_core.sql), under the next free number (0034 is taken by #120; anything #120 adds to `webhooks` or `agents` goes into BYO's schema first, or into a table of its own). `workspaceDeletions` is `tenantDeletions` in BYO; re-export it under the old name.
+2. **Schema.** `db/schema/auth.ts` and the framework tables of `db/schema/domain.ts` and `backoffice.ts` become `@byo/core/schema`. `pnpm db:generate` must produce exactly [`phean-0035_byo_core.sql`](migration/phean-0035_byo_core.sql), under the next free number (0034 is taken by #120, which adds only tables of its own). `workspaceDeletions` is `tenantDeletions` in BYO; re-export it under the old name.
 3. **Database and kernel.**
    - `db/{client,url,pglite,migrate,columns,raw,fts,health}.ts` become `@byo/core/db`. `newId` takes any prefix there, so Phean keeps its `IdPrefix` type in a one-line wrapper.
    - `domain/{service,errors,context,policy,agent-liveness}.ts`, `rate-limit.ts` and `cron.ts` become BYO's. `lib/permissions.ts` stays, as the source of the matrix.
