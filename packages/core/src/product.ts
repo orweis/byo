@@ -18,7 +18,7 @@ export interface EventRouting {
   /**
    * Entity types agents follow (`watches.entity_type`): acting on one makes the acting agent a
    * watcher of it. Empty means the product has no watches: every listener hears its topics
-   * workspace-wide (NewsDelta's shared newsroom desk).
+   * workspace-wide (one shared desk).
    */
   watchedEntityTypes: readonly string[];
   /**
@@ -34,9 +34,29 @@ export interface EventRouting {
   direct?: (event: RoutedEvent, agentId: string, inTopics: boolean) => readonly string[];
   /**
    * A watch reason that delivers every later change whatever the topics, mapped to the delivery
-   * reason ({ handoff: "handed_off_by_you" }).
+   * reason ({ handoff: "handed_off_by_you" }). The agent a sub-agent works for hears them too.
    */
   stickyWatchReasons?: Readonly<Record<string, string>>;
+  /**
+   * Events addressed to one agent, by action, with the reason it hears them: a handoff
+   * ({ "task.handed_off": "handed_to_you" }), a message, a wake-up. The event's data names the
+   * recipient as `toAgentId`; it hears the event whatever it subscribes to, even when the action has
+   * no topic. The agent it works for hears it too, with the recipient named in `forAgents`, since a
+   * sub-agent rarely listens itself.
+   */
+  addressed?: Readonly<Record<string, string>>;
+  /**
+   * What the text sent to a Claude Code routine says about an event beyond its summary: a mark before
+   * its line ("RETRY 2: ") and a line of advice under the heading, given once however many events ask.
+   */
+  routineNote?: (event: { action: string; data: Record<string, unknown>; reasons: readonly string[] }) => { mark?: string; advice?: string } | null;
+  /** Actions `listActivity` leaves out: signals to one agent, which are not news to the others. */
+  quietActions?: readonly string[];
+  /**
+   * Runs after events are recorded and routed, in the same transaction: where a product queues push
+   * notifications or wakes its own engines. Use `onCommit` for anything outside the database.
+   */
+  onRecorded?: (ctx: import("./domain/context").Ctx, events: readonly RoutedEvent[]) => void | Promise<void>;
   /** Actions that end every watch on their entity ("memory.forgotten"). */
   unwatchActions?: readonly string[];
   /** The reason a scope "all" listener hears an event nothing else gave it. Default: ["workspace"]. */
@@ -60,33 +80,37 @@ export interface RoutedEvent {
 }
 
 export interface ProductConfig<A extends string = string> {
-  /** Display name, as people read it: "Phean", "NewsDelta". */
+  /** Display name, as people read it: "Phean". */
   name: string;
   /** Lowercase identifier: MCP server name, webhook payload type (`<id>.events`), key derivation salt. */
   id: string;
   version: string;
-  /** Prefix of fixed agent keys ("phn_", "ndx_"). Ends in an underscore. */
+  /** Prefix of fixed agent keys ("phn_"). Ends in an underscore. */
   tokenPrefix: string;
   /** Prefix of the product's HTTP headers ("Phean" gives Phean-Signature, Phean-Agent-Name, ...). */
   headerPrefix: string;
   /** Prefix of the product's environment variables ("PHEAN" gives PHEAN_WEBHOOK_KEY, ...). */
   envPrefix: string;
-  /** What a tenant is called in messages agents and people read: "workspace", "newsroom". */
+  /** What a tenant is called in messages agents and people read: "workspace", "notebook". */
   tenantNoun: string;
   /** Every action the product authorizes, including the framework's `CORE_ACTIONS`. */
   actions: readonly A[];
   /** Which actions each role holds. Must include every role in `POLICY_ROLES`. */
   permissions: PermissionMatrix<A>;
-  /** The action that lets an actor read the tenant ("workspace:read", "newsroom:read"). */
+  /** The action that lets an actor read the tenant ("workspace:read", "notes:read"). */
   readAction: A;
   /**
    * The action that lets an agent call a tool that is not read-only. Read agents lack it, so their
-   * MCP server lists only read-only tools ("task:write" in Phean, "story:write" in NewsDelta).
+   * MCP server lists only read-only tools ("task:write" in Phean).
    */
   writeAction: A;
   /** Messages for refusals, by action, so an agent learns what to do instead. */
   denials?: Partial<Record<A, string>>;
   events: EventRouting;
+  /** Work agents hold, for the approval dialog and for handing it over. */
+  agents?: AgentWork;
+  /** One-time invites that an agent can connect through; without it there are no join addresses. */
+  invites?: McpInvites;
   /** In-app paths the framework links to. */
   paths: ProductPaths;
   /** The in-app path a webhook payload links an event to; the tenant's home when left out or null. */
@@ -95,16 +119,39 @@ export interface ProductConfig<A extends string = string> {
   linkOf?: (tenantSlug: string, id: string) => string | null;
 }
 
+export interface AgentWork {
+  /**
+   * How much open work these agents and their sub-agents hold (claimed tasks), by the id of the
+   * top-level agent. Agents with none may be left out.
+   */
+  openClaims?: (ctx: import("./domain/context").Ctx, agentIds: readonly string[]) => Promise<ReadonlyMap<string, number>>;
+}
+
+/**
+ * Join addresses: the shared MCP endpoint reached through an invite (`/mcp/join/<token>`), so that
+ * connecting and accepting the invite are one step. The invites themselves are the product's.
+ */
+export interface McpInvites {
+  /** The whole token, anchored: /^phi_[A-Za-z0-9_-]{43}$/. */
+  tokenPattern: RegExp;
+  /** Whether a token names an invite that can still be used. */
+  isOpen: (db: import("./db/client").Db, token: string) => Promise<boolean>;
+}
+
 export interface ProductPaths {
   /** The tenant's MCP endpoint; without a slug, the shared one. Default `/mcp` and `/mcp/w/<slug>`. */
   mcp?: (slug?: string) => string;
+  /** An invite's join address, when the product has `invites`. Default `/mcp/join/<token>`. */
+  mcpJoin?: (token: string) => string;
+  /** Where a person sets up an agent's webhook. Default `<tenant>/agents/<agentId>/webhook`. */
+  agentWebhook?: (slug: string, agentId: string) => string;
   /** The OAuth approval dialog. Default `/oauth/approve`. */
   approve?: string;
   /** Sign-in page. Default `/sign-in`. */
   signIn?: string;
   /** A tenant's home. Default `/w/<slug>`. */
   tenant?: (slug: string) => string;
-  /** The list of the viewer's tenants. Default `/<tenantNoun>s` ("/workspaces", "/newsrooms"). */
+  /** The list of the viewer's tenants. Default `/<tenantNoun>s` ("/workspaces", "/notebooks"). */
   tenants?: string;
   /** The way into the app: the last tenant opened, or the list (`openLastTenant`). Default `/w`. */
   app?: string;
@@ -140,6 +187,7 @@ export function defineProduct<const A extends string>(config: ProductConfig<A>):
   for (const [role, actions] of Object.entries(config.permissions) as [PolicyRole, readonly string[]][]) {
     for (const action of actions) if (!known.has(action)) throw new Error(`Role "${role}" holds unknown action "${action}".`);
   }
+  const tenantPath = config.paths.tenant ?? ((slug: string) => `/w/${slug}`);
   const product: Product<A> = {
     ...config,
     signatureHeader: `${config.headerPrefix}-Signature`,
@@ -149,9 +197,11 @@ export function defineProduct<const A extends string>(config: ProductConfig<A>):
     env: (name) => process.env[`${config.envPrefix}_${name}`],
     paths: {
       mcp: config.paths.mcp ?? ((slug) => (slug === undefined ? "/mcp" : `/mcp/w/${slug}`)),
+      mcpJoin: config.paths.mcpJoin ?? ((token) => `/mcp/join/${token}`),
+      agentWebhook: config.paths.agentWebhook ?? ((slug, agentId) => `${tenantPath(slug)}/agents/${agentId}/webhook`),
       approve: config.paths.approve ?? "/oauth/approve",
       signIn: config.paths.signIn ?? "/sign-in",
-      tenant: config.paths.tenant ?? ((slug) => `/w/${slug}`),
+      tenant: tenantPath,
       tenants: config.paths.tenants ?? `/${config.tenantNoun}s`,
       app: config.paths.app ?? "/w",
     },

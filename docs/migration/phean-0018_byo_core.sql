@@ -1,1 +1,0 @@
-ALTER TYPE "public"."actor_type" ADD VALUE 'system';

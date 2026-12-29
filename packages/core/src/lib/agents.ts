@@ -65,3 +65,13 @@ export const AGENT_CONNECTION_META: Record<AgentConnection, EnumMeta> = {
   key: { label: "Fixed key", tone: "neutral" },
   shared_key: { label: "Shared key", tone: "neutral" },
 };
+
+/** What a person does with a webhook's signing secret: keep it, have a new one made, or give the endpoint's own. */
+export const WEBHOOK_SECRET_CHOICES = ["keep", "generate", "own"] as const;
+export type WebhookSecretChoice = (typeof WEBHOOK_SECRET_CHOICES)[number];
+
+/** How a listed agent connects, from its row. */
+export function agentConnection(agent: { authKind: "key" | "oauth" | "system"; sharesParentKey: boolean }): AgentConnection {
+  if (agent.sharesParentKey) return "shared_key";
+  return agent.authKind === "oauth" ? "oauth" : "key";
+}

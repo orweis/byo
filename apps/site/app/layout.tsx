@@ -34,7 +34,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <footer className="foot">
           <div className="wrap foot-row">
             <span>BYO · MIT licensed</span>
-            <span>Extracted from Phean and NewsDelta</span>
+            <span>Extracted from Phean</span>
           </div>
         </footer>
       </body>

@@ -6,5 +6,6 @@ export * from "./dates";
 export * from "./limits";
 export * from "./permissions";
 export * from "./oauth-consent";
+export * from "./tenant-deletion";
 export * from "./two-factor";
 export * from "./last-tenant";

@@ -23,15 +23,18 @@ export interface McpTool {
   inputSchema: z.ZodObject;
   annotations: ToolAnnotations;
   adminOnly?: boolean;
+  /** The action a caller must hold, when neither the read nor the write action says it. */
+  needs?: string;
   execute: (ctx: ToolContext, input: unknown) => Promise<CallToolResult>;
 }
 
 /**
- * Whether an actor is offered a tool: management tools need `agent:manage`, anything else that is
- * not read-only needs the product's `writeAction`, and read-only tools need its `readAction`.
+ * Whether an actor is offered a tool: management tools need `agent:manage`, one that `needs` an
+ * action needs that, anything else that is not read-only needs the product's `writeAction`, and read-only tools need its `readAction`.
  */
 export function toolAllowed(tool: McpTool, actor: Actor): boolean {
   if (tool.adminOnly) return can(actor, "agent:manage");
+  if (tool.needs) return can(actor, tool.needs);
   return can(actor, tool.annotations.readOnlyHint === true ? product().readAction : product().writeAction);
 }
 
@@ -43,6 +46,8 @@ interface ToolMeta {
   readOnly?: boolean;
   /** Agent management: only agents with `agent:manage` (Admin access) are offered or may call it. */
   adminOnly?: boolean;
+  /** An action the tool needs, instead of the read or write action its kind would. */
+  needs?: string;
   /** Destructive tools remove information (as opposed to adding or updating it). */
   destructive?: boolean;
 }
@@ -62,6 +67,7 @@ export function defineTool<S extends z.ZodObject, O extends object>(spec: ToolSp
     description: spec.description,
     inputSchema: spec.input,
     ...(spec.adminOnly && { adminOnly: true }),
+    ...(spec.needs && { needs: spec.needs }),
     annotations: {
       title: spec.title,
       readOnlyHint: spec.readOnly ?? false,

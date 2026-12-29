@@ -1,6 +1,7 @@
-import { and, desc, gte } from "drizzle-orm";
+import { and, desc, gte, notInArray } from "drizzle-orm";
 
 import { publicColumns } from "../db/columns";
+import { product } from "../product";
 import { events, type EventRow } from "../schema";
 import { enqueueDeliveries, trackActorWatches } from "../webhooks/routing";
 import { scheduleDispatch } from "../webhooks/trigger";
@@ -47,6 +48,7 @@ export async function recordEvents(ctx: Ctx, inputs: readonly EventInput[]): Pro
     .returning({ id: events.id, action: events.action, entityType: events.entityType, entityId: events.entityId, data: events.data });
   await trackActorWatches(ctx, rows);
   if (await enqueueDeliveries(ctx, rows)) onCommit(ctx, scheduleDispatch);
+  await product().events.onRecorded?.(ctx, rows);
 }
 
 export const recordEvent = (ctx: Ctx, input: EventInput) => recordEvents(ctx, [input]);
@@ -54,10 +56,11 @@ export const recordEvent = (ctx: Ctx, input: EventInput) => recordEvents(ctx, [i
 /** The tenant's activity, newest first: a cursor for agents catching up on what others did. */
 export const listActivity = service(ActivityInput, async (ctx, { since, limit }): Promise<Activity[]> => {
   assertCanRead(ctx);
+  const quiet = product().events.quietActions ?? [];
   return ctx.db
     .select(activityColumns)
     .from(events)
-    .where(and(inTenant(ctx, events), since ? gte(events.createdAt, new Date(since)) : undefined))
+    .where(and(inTenant(ctx, events), quiet.length ? notInArray(events.action, [...quiet]) : undefined, since ? gte(events.createdAt, new Date(since)) : undefined))
     .orderBy(desc(events.createdAt), desc(events.id))
     .limit(limit);
 });

@@ -46,6 +46,11 @@ export const session = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     activeOrganizationId: text("active_organization_id"),
+    /**
+     * When the person last proved who they are; null when unknown. A session made from another one
+     * keeps the parent's. See `auth/signed-in-at.ts`.
+     */
+    signedInAt: timestamp("signed_in_at"),
   },
   (table) => [index("session_userId_idx").on(table.userId)],
 );

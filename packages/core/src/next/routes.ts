@@ -1,6 +1,7 @@
 import type { Db } from "../db/client";
 import { pingDatabase } from "../db/raw";
 import { dispatchDue, pruneDeliveries } from "../webhooks/dispatch";
+import { cronUnauthorized, isAuthorizedCron } from "./cron";
 
 /**
  * Route handler factories, so each of the app's route files is one line:
@@ -21,19 +22,13 @@ export function healthRoute(getDb: () => Db) {
   };
 }
 
-/** Whether a cron request carries `Authorization: Bearer $CRON_SECRET`; without the secret only non-production accepts. */
-export function isAuthorizedCron(request: Request): boolean {
-  const secret = process.env.CRON_SECRET;
-  return secret ? request.headers.get("authorization") === `Bearer ${secret}` : process.env.VERCEL_ENV !== "production";
-}
-
 /**
  * The safety net behind the after-commit kick: Vercel Cron calls this every minute to send
  * retries whose backoff has passed and anything a kick missed, and to prune old deliveries.
  */
 export function webhookDispatchRoute(getDb: () => Db) {
   return async (request: Request): Promise<Response> => {
-    if (!isAuthorizedCron(request)) return new Response("Unauthorized", { status: 401 });
+    if (!isAuthorizedCron(request)) return cronUnauthorized();
     const db = getDb();
     const report = await dispatchDue(db);
     await pruneDeliveries(db);

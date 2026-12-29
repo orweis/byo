@@ -7,6 +7,15 @@ import { generateRandomString } from "better-auth/crypto";
 import { TRUST_DEVICE_DAYS, TWO_FACTOR_CHALLENGE_MINUTES } from "../lib/two-factor";
 import { product } from "../product";
 
+/** What `AuthOptions.onProviderSignIn` can see of a provider's callback. */
+export interface ProviderCallbackContext {
+  /** `id` is the provider ("github"). */
+  params?: Record<string, string | undefined>;
+  getCookie(name: string): string | null | undefined;
+  setCookie(name: string, value: string, options: { path: string; maxAge: number; sameSite: "lax"; httpOnly: boolean; secure: boolean }): unknown;
+  context: { newSession: { user: { id: string; createdAt: Date | string }; session: { createdAt: Date | string } } | null };
+}
+
 /** The second-factor page, `<signIn>/two-factor?next=...`. */
 function twoFactorPath(next?: string): string {
   const path = `${product().paths.signIn}/two-factor`;
@@ -49,9 +58,15 @@ function redirectTarget(returned: unknown, baseUrl: string): string | undefined 
  * cookie is set, and the person lands on the code page, which finishes through the plugin's
  * verify endpoints. A browser they told to trust skips it, as it does for a password sign-in.
  */
-export function providerSignInChallenge(baseUrl: string) {
+export function providerSignInChallenge(baseUrl: string, onSignIn?: (ctx: ProviderCallbackContext) => void | Promise<void>) {
   return createAuthMiddleware(async (ctx) => {
     if (!ctx.path.startsWith("/callback/")) return;
+    // Before the challenge can end the session. A listener never fails a sign-in.
+    try {
+      await onSignIn?.(ctx as unknown as ProviderCallbackContext);
+    } catch (error) {
+      console.error("A provider sign-in listener failed", error);
+    }
     const signedIn = ctx.context.newSession;
     if (!signedIn || !(signedIn.user as { twoFactorEnabled?: boolean | null }).twoFactorEnabled) return;
     const { user } = signedIn;

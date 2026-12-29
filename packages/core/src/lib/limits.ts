@@ -5,6 +5,8 @@ export const CORE_LIMITS = {
   url: 2000,
   purpose: 200,
   headerValue: 2000,
+  webhookSecret: 200,
+  webhookSecretMin: 16,
   passwordMin: 8,
   passwordMax: 128,
 } as const;

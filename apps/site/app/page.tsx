@@ -139,20 +139,13 @@ export default function Home() {
 
       <section>
         <div className="wrap">
-          <h2>Extracted from products in production</h2>
-          <div className="grid two">
+          <h2>Extracted from a product in production</h2>
+          <div className="grid">
             <article className="card">
               <h3>Phean</h3>
               <p>
                 A task and goal ledger for AI agents. You point at the hill; your agents roll the boulder. Its database schema is BYO&apos;s schema: moving it onto the
                 framework takes one additive migration statement.
-              </p>
-            </article>
-            <article className="card">
-              <h3>NewsDelta</h3>
-              <p>
-                A bring-your-own-agent personal newsroom. Your agent reads the news; NewsDelta hosts, shares and keeps it current. It started as a fork of Phean, and BYO
-                takes the duplicate code back out.
               </p>
             </article>
           </div>

@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { authenticateAgentToken, createSubagent, resolveNamedSubagent, revokeAgent, agentContext, approveAgent, resolveOAuthAgent, listAgents } from "../src/domain/agents";
+import { authenticateAgentToken, createSubagent, resolveNamedSubagent, revokeAgent, agentContext, approveAgent, approveAgentThen, assertCanTransferClaims, findReconnectableAgent, listOwnAgents, noteToolCall, resolveOAuthAgent, listAgents, systemAgentContext } from "../src/domain/agents";
 import { member } from "../src/schema";
 import { addMember, asUser, seedUser, seedWorkspace, type SeededTenant, type TestDb } from "../src/testing";
 import { notesDb } from "./support";
@@ -85,5 +85,47 @@ describe("OAuth approvals", () => {
     const person = await seedUser(test.db, "Lee");
     await addMember(test.db, ws.tenant, person, "member");
     await expect(approveAgent(asUser(test.db, ws.tenant, person, "member"), { name: "Bot", level: "admin", lifetimeDays: 1, oauthClientId: "c" })).rejects.toThrow(/cannot grant Admin/);
+  });
+});
+
+describe("reconnecting", () => {
+  const terms = { level: "write", lifetimeDays: 30 } as const;
+
+  it("renews the chosen agent by id, whatever client asks, and refuses anyone else's", async () => {
+    const { agent } = await approveAgent(ws.human, { name: "Laptop", ...terms, oauthClientId: "old-client" });
+    await createSubagent(agentContext(test.db, (await resolveOAuthAgent(test.db, agent.id))!), { name: "Helper" });
+    const again = await approveAgentThen(ws.human, { agentId: agent.id, ...terms, oauthClientId: "new-client" }, async () => "code");
+    expect(again).toMatchObject({ renewed: true, issued: "code", agent: { id: agent.id, name: "Laptop", oauthClientId: "new-client" } });
+    expect(await listOwnAgents(ws.human)).toMatchObject([{ id: agent.id, expired: false, subagents: ["Helper"], openClaims: 0 }]);
+
+    const person = await seedUser(test.db, "Kim");
+    await addMember(test.db, ws.tenant, person, "admin");
+    const kim = asUser(test.db, ws.tenant, person, "admin");
+    expect(await findReconnectableAgent(kim, agent.id)).toBeNull();
+    await expect(approveAgentThen(kim, { agentId: agent.id, ...terms, oauthClientId: "x" }, async () => "code")).rejects.toMatchObject({ code: "not_found" });
+    // A fixed key's agent is not reconnected through OAuth.
+    expect(await findReconnectableAgent(ws.human, ws.scout.agentId)).toBeNull();
+  });
+
+  it("lets a person hand one agent's work to another, never an agent", async () => {
+    const one = (await approveAgent(ws.human, { name: "One", ...terms, oauthClientId: "c" })).agent.id;
+    const two = (await approveAgent(ws.human, { name: "Two", ...terms, oauthClientId: "c" })).agent.id;
+    expect((await assertCanTransferClaims(ws.human, one, two)).to.name).toBe("Two");
+    await expect(assertCanTransferClaims(ws.scout.ctx, one, two)).rejects.toMatchObject({ code: "forbidden" });
+    const person = await seedUser(test.db, "Lou");
+    await addMember(test.db, ws.tenant, person, "member");
+    await expect(assertCanTransferClaims(asUser(test.db, ws.tenant, person, "member"), one, two)).rejects.toMatchObject({ code: "forbidden" });
+  });
+});
+
+describe("the deployment's own agent", () => {
+  it("is one row per key, unlisted, and cannot be revoked", async () => {
+    const first = await systemAgentContext(ws.human, { key: "engine", name: "Engine", actAs: "Weekly run" });
+    const again = await systemAgentContext(ws.human, { key: "engine", name: "Engine" });
+    expect(first.actor).toMatchObject({ type: "agent", name: "Weekly run", role: "agent_write", system: true });
+    expect(again.actor.id).toBe(first.actor.id);
+    expect((await listAgents(ws.human, {})).map((agent) => agent.name).sort()).toEqual(["Closer", "Scout"]);
+    await expect(revokeAgent(ws.human, { agentId: first.actor.id })).rejects.toMatchObject({ code: "not_found" });
+    expect(await noteToolCall(first)).toBeNull();
   });
 });
