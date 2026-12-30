@@ -50,7 +50,7 @@ import * as schema from "./schema";
 export const { getDb, lazyDb } = createDatabase(schema);
 ```
 
-Run `pnpm drizzle-kit generate` to write the framework's tables and yours into `drizzle/`. Then run `migrateDatabase(url)` on deploy.
+Run `pnpm drizzle-kit generate` to write the framework's tables and yours into `drizzle/`. Then run `migrateDatabase(url)` on deploy. A pooled Neon URL is fine: migrations go over the database's direct address.
 
 ## 4. Write services
 
