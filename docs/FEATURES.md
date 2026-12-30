@@ -29,7 +29,7 @@ BYO was extracted from Phean, which runs on it in production. The names in `code
 | Levels | Read, Write and Admin. An agent acts at the lowest of its own level, what its approver may grant today, and its parent's | `grantableLevels`, `resolvePrincipal` |
 | Fixed keys | For bots that cannot open a browser. Shown once, stored as a hash | `createAgent` |
 | Revoking | Takes effect on the next request, for the agent and its sub-agents. So does the approver leaving the tenant | `revokeAgent`, `liveAgent` |
-| Sub-agents | With a key of their own, or sharing the parent's and naming themselves by header, by `?agent=` or per call. 20 at once for each agent, unless the product sets another limit | `createSubagent`, `actingAs` |
+| Sub-agents | With a key of their own, or sharing the parent's and naming themselves by header, by `?agent=` or per call. One that shares can be given its own key later (`issueOwnKey`). 20 at once for each agent, unless the product sets another limit | `createSubagent`, `actingAs` |
 | Join addresses | Connecting and accepting an invite in one step, for a product with invites | `invites`, `joinResourceMetadata` |
 | Engines | Your own code acting as an agent of the tenant, in the same log | `systemAgentContext` |
 
