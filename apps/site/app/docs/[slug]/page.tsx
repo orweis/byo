@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { isValidElement } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -18,10 +19,19 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   return doc ? { title: doc.title, description: doc.blurb } : {};
 }
 
+function textOf(node: React.ReactNode): string {
+  if (Array.isArray(node)) return node.map(textOf).join("");
+  if (isValidElement<{ children?: React.ReactNode }>(node)) return textOf(node.props.children);
+  return typeof node === "string" || typeof node === "number" ? String(node) : "";
+}
+
 /** Heading ids GitHub-style, so the docs' own #anchors work on the site. */
 function anchor(children: React.ReactNode): string {
-  const text = Array.isArray(children) ? children.join("") : String(children ?? "");
-  return text.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").trim().replace(/\s+/g, "-");
+  return textOf(children)
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .trim()
+    .replace(/\s+/g, "-");
 }
 
 export default async function DocPage({ params }: { params: Promise<{ slug: string }> }) {

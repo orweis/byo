@@ -1,6 +1,6 @@
 # Product config reference
 
-A BYO product configures the framework once, in `src/byo.ts`, with `defineProduct`. Every server entry point imports that module: route files, server actions, scripts, and the vitest `setupFiles`. `defineProduct` checks the matrix when the process starts, so a typo fails at boot instead of showing up later as a silent denial.
+A BYO product configures the framework once, in `src/byo.ts`, with `defineProduct`. Every server entry point has to load that module: import it in your database client and auth modules, which pages, routes and actions already go through, in scripts, and in the vitest `setupFiles`. `defineProduct` checks the matrix when the process starts, so a typo fails at boot instead of showing up later as a silent denial.
 
 ```ts
 import { defineProduct } from "@byo/core/product";
@@ -38,8 +38,8 @@ export const PRODUCT = defineProduct({
 | `version` | package version | no | MCP `serverInfo` |
 | `tokenPrefix` | `phn_` | **yes** | Fixed agent keys |
 | `headerPrefix` | `Phean` | **yes** | `<P>-Signature`, `<P>-Webhook-Id`, `<P>-Delivery-Id`, `<p>-agent-name`. Webhook custom headers may not start with `<P>-` |
-| `envPrefix` | `PHEAN` | yes | `<E>_APP_URL`, `<E>_WEBHOOK_KEY`, `<E>_PLATFORM_ADMINS`, `<E>_BLOB_DRIVER`, `<E>_WEBHOOK_ALLOW_PRIVATE`, `<E>_OAUTH_REGISTER_LIMIT`, `<E>_OAUTH_AUTHORIZE_LIMIT`, `<E>_EMAIL_FROM` |
-| `tenantNoun` | `workspace` | no | Messages, and the tenant's key in `whoami` |
+| `envPrefix` | `PHEAN` | **yes** | `<E>_APP_URL`, `<E>_WEBHOOK_KEY`, `<E>_PLATFORM_ADMINS`, `<E>_BLOB_DRIVER`, `<E>_WEBHOOK_ALLOW_PRIVATE`, `<E>_OAUTH_REGISTER_LIMIT`, `<E>_OAUTH_AUTHORIZE_LIMIT`, `<E>_EMAIL_FROM` |
+| `tenantNoun` | `workspace` | **yes** | Messages, the tenant's key in webhook payloads and `whoami`, and the last-tenant cookie |
 
 ## Authorization
 
@@ -111,7 +111,7 @@ Some choices need the running app, so they are arguments, not config.
 
 | Variable | Purpose |
 | --- | --- |
-| `DATABASE_URL` | `postgres://…`, `pglite:./.data/pglite` (the local default) or `pglite:memory` |
+| `DATABASE_URL` | `postgres://…` (Neon's pooled address is fine), `pglite:./.data/pglite` (the local default) or `pglite:memory` |
 | `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` | Better Auth. The URL falls back to `<E>_APP_URL`, then to the Vercel URLs |
 | `GITHUB_CLIENT_ID` and `_SECRET`, `GOOGLE_CLIENT_ID` and `_SECRET` | Optional sign-in providers |
 | `BLOB_READ_WRITE_TOKEN` | Private Vercel Blob. Without it, bytes are stored in the database |

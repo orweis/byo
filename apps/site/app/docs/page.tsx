@@ -9,8 +9,8 @@ export default function DocsIndex() {
   return (
     <div className="wrap doc-index">
       <h1>Documentation</h1>
-      <p className="lede">BYO is a TypeScript framework for products whose users bring their own agents. Start with the guide, or read how it works.</p>
-      <ul className="grid two plain">
+      <p className="lede">Start with the guide, which builds a small product. The rest explains how it works and what you can set.</p>
+      <ul className="grid plain">
         {DOCS.map((doc) => (
           <li key={doc.slug}>
             <Link className="card doc-card" href={`/docs/${doc.slug}/`}>

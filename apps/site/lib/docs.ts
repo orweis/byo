@@ -4,10 +4,10 @@ import path from "node:path";
 /** The repository's docs, in the order the sidebar lists them. The site renders them at build time. */
 export const DOCS = [
   { slug: "getting-started", file: "GETTING-STARTED.md", title: "Getting started", blurb: "Build Notes, the smallest BYO product, step by step." },
-  { slug: "architecture", file: "ARCHITECTURE.md", title: "Architecture", blurb: "The five rules, the packages, and how a request flows." },
+  { slug: "architecture", file: "ARCHITECTURE.md", title: "Architecture", blurb: "The six rules, the packages, and how a request flows." },
   { slug: "product-config", file: "PRODUCT-CONFIG.md", title: "Product config", blurb: "Every field of defineProduct, with Phean's values." },
-  { slug: "features", file: "FEATURES.md", title: "Feature map", blurb: "Phean's capabilities, classified and prioritised." },
-  { slug: "migration", file: "MIGRATION.md", title: "Migration plan", blurb: "How Phean moves onto BYO, with its schema proof." },
+  { slug: "features", file: "FEATURES.md", title: "Features", blurb: "What the framework does today, and what is not here yet." },
+  { slug: "migration", file: "MIGRATION.md", title: "Moving a product", blurb: "How Phean moved onto BYO, and the steps to move yours." },
 ] as const;
 
 export type Doc = (typeof DOCS)[number];
@@ -24,8 +24,8 @@ export function rewriteHref(href: string | undefined): string | undefined {
   const [file, hash] = href.split("#");
   const doc = DOCS.find((candidate) => file === candidate.file || file?.endsWith(`/${candidate.file}`));
   if (doc) return `/docs/${doc.slug}/${hash ? `#${hash}` : ""}`;
-  if (href.startsWith("../") || (!href.startsWith("http") && !href.startsWith("#"))) {
-    return `https://github.com/orweis/byo/tree/main/${href.replace(/^(\.\.\/)+/, "").replace(/^docs\//, "docs/")}`;
+  if (!href.startsWith("http") && !href.startsWith("#")) {
+    return `https://github.com/orweis/byo/tree/main/${path.posix.join("docs", href)}`;
   }
   return href;
 }
