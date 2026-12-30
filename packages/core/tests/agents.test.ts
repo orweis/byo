@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { authenticateAgentToken, createSubagent, resolveNamedSubagent, revokeAgent, agentContext, approveAgent, approveAgentThen, canExtend, extendAgent, createAgent, DEFAULT_MAX_SUBAGENTS, assertCanTransferClaims, findReconnectableAgent, listOwnAgents, noteToolCall, resolveOAuthAgent, listAgents, systemAgentContext } from "../src/domain/agents";
+import { longerLifetimes } from "../src/lib/agents";
 import { product } from "../src/product";
 import { agents, events, member } from "../src/schema";
 import { addMember, asUser, seedUser, seedWorkspace, type SeededTenant, type TestDb } from "../src/testing";
@@ -173,6 +174,14 @@ describe("extending access", () => {
     // More time does not stand in for an approver who left.
     await test.db.delete(member).where(eq(member.userId, mia.person.id));
     await expect(extendAgent(kim.ctx, { agentId: agent.id, lifetimeDays: 365 })).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("offers only the lifetimes that add time", () => {
+    const now = Date.UTC(2026, 0, 1);
+    expect(longerLifetimes(new Date(now + 7 * DAY - 60_000), now)).toEqual([30, 90, 365]);
+    expect(longerLifetimes(new Date(now + 60_000), now)).toEqual([1, 7, 30, 90, 365]);
+    expect(longerLifetimes(new Date(now + 365 * DAY), now)).toEqual([]);
+    expect(longerLifetimes(null, now)).toEqual([]);
   });
 
   it("refuses keys, sub-agents, revoked agents and other tenants' agents", async () => {

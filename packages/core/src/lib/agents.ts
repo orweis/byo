@@ -6,10 +6,13 @@ import type { AgentAccessLevel } from "./permissions";
 export const AGENT_LIFETIME_DAYS = [1, 7, 30, 90, 365] as const;
 export const DEFAULT_AGENT_LIFETIME_DAYS = 30;
 
-/** The lifetimes, counted from now, that would give an agent more time than it has. */
+/** Less than this is not worth offering: a day after a 30-day approval, "30 days" adds a day; a minute after, nothing. */
+const WORTH_EXTENDING_MS = 12 * 60 * 60 * 1000;
+
+/** The lifetimes, counted from now, that would give an agent noticeably more time than it has. Empty for a key, which has no end. */
 export function longerLifetimes(accessExpiresAt: Date | null, now = Date.now()): (typeof AGENT_LIFETIME_DAYS)[number][] {
   if (!accessExpiresAt) return [];
-  return AGENT_LIFETIME_DAYS.filter((days) => now + days * 24 * 60 * 60 * 1000 > accessExpiresAt.getTime());
+  return AGENT_LIFETIME_DAYS.filter((days) => now + days * 24 * 60 * 60 * 1000 - accessExpiresAt.getTime() >= WORTH_EXTENDING_MS);
 }
 
 /** What the approval dialog calls a lifetime. */
