@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { authenticateAgentToken, createSubagent, resolveNamedSubagent, revokeAgent, agentContext, approveAgent, approveAgentThen, canExtend, extendAgent, createAgent, DEFAULT_MAX_SUBAGENTS, assertCanTransferClaims, findReconnectableAgent, listOwnAgents, noteToolCall, resolveOAuthAgent, listAgents, systemAgentContext } from "../src/domain/agents";
+import { authenticateAgentToken, createSubagent, resolveNamedSubagent, revokeAgent, agentContext, approveAgent, approveAgentThen, canExtend, extendAgent, issueOwnKey, createAgent, DEFAULT_MAX_SUBAGENTS, assertCanTransferClaims, findReconnectableAgent, listOwnAgents, noteToolCall, resolveOAuthAgent, listAgents, systemAgentContext } from "../src/domain/agents";
 import { longerLifetimes } from "../src/lib/agents";
 import { product } from "../src/product";
 import { agents, events, member } from "../src/schema";
@@ -55,6 +55,26 @@ describe("sub-agents", () => {
     expect(again?.agent.id).toBe(first?.agent.id);
     const listed = await listAgents(ws.human, {});
     expect(listed.find((agent) => agent.id === first!.agent.id)?.sharesParentKey).toBe(true);
+  });
+
+  it("detected ones can be given a key of their own, and stay the same agent", async () => {
+    const parent = (await authenticateAgentToken(test.db, ws.scout.token))!;
+    const id = (await resolveNamedSubagent(test.db, parent, "Scheduler"))!.agent.id;
+    await expect(issueOwnKey(ws.scout.ctx, { agentId: id })).rejects.toMatchObject({ code: "forbidden" });
+    const other = await seedWorkspace(test.db);
+    await expect(issueOwnKey(other.human, { agentId: id })).rejects.toMatchObject({ code: "not_found" });
+
+    const { agent, token } = await issueOwnKey(ws.human, { agentId: id });
+    expect(agent).toMatchObject({ id, parentAgentId: ws.scout.agentId, sharesParentKey: false });
+    const own = (await authenticateAgentToken(test.db, token))!;
+    expect(own.agent).toMatchObject({ id, name: "Scheduler" });
+    // Its parent still reaches it by name, and it cannot become its parent by naming it.
+    expect((await resolveNamedSubagent(test.db, parent, "scheduler"))?.agent.id).toBe(id);
+    expect((await resolveNamedSubagent(test.db, own, "Scout"))?.agent.id).toBe(id);
+    await expect(issueOwnKey(ws.human, { agentId: id })).rejects.toMatchObject({ code: "conflict" });
+    await revokeAgent(ws.human, { agentId: id });
+    expect(await authenticateAgentToken(test.db, token)).toBeNull();
+    await expect(issueOwnKey(ws.human, { agentId: id })).rejects.toMatchObject({ code: "not_found" });
   });
 
   it("cannot revoke their parent", async () => {

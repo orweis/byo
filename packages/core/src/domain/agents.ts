@@ -143,6 +143,31 @@ export const createSubagent = service(CreateSubagentInput, async (ctx, { name, p
 });
 
 /**
+ * Gives a detected sub-agent, which connects with its parent's credential and names itself, a fixed
+ * key of its own. It stays the same agent: its history, claims, watches and webhook stay, and its
+ * parent still reaches it by name. From then on a limit on it can hold, since its own connection
+ * cannot act as the parent. The plaintext token is returned once and never stored.
+ */
+export const issueOwnKey = service(AgentRefInput, async (ctx, { agentId }): Promise<{ agent: Agent; token: string }> => {
+  assertCan(ctx, "agent:issue_key");
+  const { token, tokenHash, tokenPrefix } = generateAgentToken();
+  return inTransaction(ctx, async (tx) => {
+    const [target] = await tx.db.select(agentColumns).from(agents).where(and(tenantRow(tx, agents, agentId), isNull(agents.revokedAt), ne(agents.authKind, "system"))).for("update");
+    if (!target) throw notFound("active agent", agentId);
+    if (!target.sharesParentKey) throw conflict(`"${target.name}" already has a connection of its own.`);
+    const [agent] = await tx.db.update(agents).set({ tokenHash, tokenPrefix, sharesParentKey: false }).where(tenantRow(tx, agents, agentId)).returning(agentColumns);
+    await recordEvent(tx, {
+      action: "agent.renewed",
+      entityType: "agent",
+      entityId: agentId,
+      summary: `gave sub-agent "${target.name}" a key of its own`,
+      data: { parentAgentId: target.parentAgentId, ownKey: true },
+    });
+    return { agent: agent!, token };
+  });
+});
+
+/**
  * Ends these agents' refresh tokens. Better Auth owns these rows, but its table is part of the product's schema,
  * and this runs in the caller's transaction so a revoke or renewal that rolls back keeps them.
  * Its access tokens need no row: every request to /mcp checks the agent itself.
