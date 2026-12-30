@@ -77,6 +77,7 @@ export const PRODUCT = defineProduct({
 | Field | What it does | Phean |
 | --- | --- | --- |
 | `agents.openClaims(ctx, agentIds)` | How much open work each agent and its sub-agents hold. The approval dialog shows it, so a person reconnects the right agent | claimed tasks |
+| `agents.maxSubagents` | Sub-agents one agent may run at once. 20 when left out | 1024 |
 | `invites.tokenPattern`, `invites.isOpen(db, token)` | Turns on join addresses (`/mcp/join/<token>`): connecting and accepting an invite are one step. The invites themselves are the product's | `phi_` guest invites |
 
 ## Options outside the config

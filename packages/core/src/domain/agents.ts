@@ -18,7 +18,7 @@ import { agentRole, inTenant, inTransaction, tenantRow, type Actor, type Ctx, ty
 import { conflict, forbidden, invalid, notFound } from "./errors";
 import { recordEvent, recordEvents } from "./events";
 import { assertCan, assertCanRead, can } from "./policy";
-import { AgentRefInput, ApproveAgentInput, CreateAgentInput, CreateSubagentInput, Empty, ReconnectAgentInput } from "./schemas";
+import { AgentRefInput, ApproveAgentInput, CreateAgentInput, CreateSubagentInput, Empty, ExtendAgentInput, ReconnectAgentInput } from "./schemas";
 import { parseInput, service } from "./service";
 import { disableWebhooksOf } from "./webhooks";
 
@@ -64,8 +64,10 @@ export const listMemberNames = service(Empty, async (ctx): Promise<{ name: strin
   return rows.map(({ name, role }) => ({ name, role: toMemberRole(role) }));
 });
 
-/** Sub-agents one agent may run at once, so a runaway orchestrator cannot mint tokens without end. */
-export const MAX_SUBAGENTS = 20;
+/** Sub-agents one agent may run at once unless the product says otherwise (`agents.maxSubagents`). */
+export const DEFAULT_MAX_SUBAGENTS = 20;
+/** The product's limit, so a runaway orchestrator cannot mint tokens without end. */
+export const maxSubagents = () => product().agents?.maxSubagents ?? DEFAULT_MAX_SUBAGENTS;
 
 /** An agent that can take sub-agents: active, in this tenant, and not a sub-agent itself (one level deep). */
 async function parentFor(ctx: Ctx, parentAgentId: string): Promise<Agent> {
@@ -76,7 +78,7 @@ async function parentFor(ctx: Ctx, parentAgentId: string): Promise<Agent> {
     .select({ active: count() })
     .from(agents)
     .where(and(inTenant(ctx, agents), eq(agents.parentAgentId, parent.id), isNull(agents.revokedAt)))) as [{ active: number }];
-  if (Number(active) >= MAX_SUBAGENTS) throw conflict(`"${parent.name}" already runs ${MAX_SUBAGENTS} sub-agents. Revoke one it no longer needs first.`);
+  if (Number(active) >= maxSubagents()) throw conflict(`"${parent.name}" already runs ${maxSubagents()} sub-agents. Revoke one it no longer needs first.`);
   return parent;
 }
 
@@ -141,12 +143,12 @@ export const createSubagent = service(CreateSubagentInput, async (ctx, { name, p
 });
 
 /**
- * Ends an agent's refresh tokens. Better Auth owns these rows, but its table is part of the product's schema,
+ * Ends these agents' refresh tokens. Better Auth owns these rows, but its table is part of the product's schema,
  * and this runs in the caller's transaction so a revoke or renewal that rolls back keeps them.
  * Its access tokens need no row: every request to /mcp checks the agent itself.
  */
-async function revokeTokensOf(db: Db, agentId: string): Promise<void> {
-  await db.delete(oauthRefreshToken).where(eq(oauthRefreshToken.referenceId, agentId));
+async function revokeTokensOf(db: Db, agentIds: string[]): Promise<void> {
+  await db.delete(oauthRefreshToken).where(inArray(oauthRefreshToken.referenceId, agentIds));
 }
 
 /** Which of a person's agents an approval renews: the one of this name, or the one they chose by id. */
@@ -314,7 +316,7 @@ export async function approveAgentThen<T>(
     const now = new Date();
     // Also when it was last approved: `findLastApprovedAgent` orders by it.
     const [renewed] = await tx.db.update(agents).set({ ...grantAt(now), tokensNotBefore: now }).where(and(inTenant(tx, agents), eq(agents.id, locked.id))).returning(agentColumns);
-    await revokeTokensOf(tx.db, locked.id);
+    await revokeTokensOf(tx.db, [locked.id]);
     if (replacedCodes.length) await tx.db.delete(verification).where(inArray(verification.id, replacedCodes));
     await recordEvent(tx, {
       action: "agent.renewed",
@@ -360,6 +362,50 @@ export const approveAgent = service(ApproveAgentInput, async (ctx, input): Promi
   return { agent, renewed };
 });
 
+type ExtendTarget = Pick<Agent, "authKind" | "parentAgentId" | "createdByUserId" | "revokedAt">;
+
+/**
+ * Whether this actor may give this agent more time: a person who approved it, or one who manages
+ * agents, for an agent whose approval has an end. Never an agent, even at Admin: how long an agent
+ * keeps its access is a person's call. `extendAgent` is held to it, and pages offer Extend by it.
+ */
+export function canExtend(actor: Actor, target: ExtendTarget): boolean {
+  if (actor.type !== "user" || target.authKind !== "oauth" || target.parentAgentId || target.revokedAt) return false;
+  return can(actor, "agent:manage") || (can(actor, "agent:connect") && target.createdByUserId === actor.id);
+}
+
+/**
+ * Moves the end of an agent's access to `lifetimeDays` from now, keeping its connection: its tokens,
+ * level and client stay as they were, so nobody signs in again. It only ever adds time, and never
+ * past the longest lifetime an approval can have. An agent whose access ended works again, if its
+ * client still holds its sign-in. Its sub-agents' access moves with it.
+ */
+export const extendAgent = service(ExtendAgentInput, async (ctx, { agentId, lifetimeDays }): Promise<Agent> => {
+  if (ctx.actor.type !== "user") throw forbidden("Only a person can extend an agent's access.");
+  if (!can(ctx.actor, "agent:connect")) assertCan(ctx, "agent:manage");
+  return inTransaction(ctx, async (tx) => {
+    const [target] = await tx.db.select(agentColumns).from(agents).where(and(inTenant(tx, agents), eq(agents.id, agentId), isNull(agents.revokedAt), ne(agents.authKind, "system"))).for("update");
+    if (!target) throw notFound("active agent", agentId);
+    if (target.parentAgentId) throw invalid(`"${target.name}" is a sub-agent: its access ends with its parent's. Extend the parent instead.`);
+    if (target.authKind !== "oauth" || !target.accessExpiresAt) throw invalid(`"${target.name}" uses a fixed key, which has no end date.`);
+    if (!canExtend(tx.actor, target)) throw forbidden(`Only the person who approved "${target.name}", or a ${product().tenantNoun} owner or admin, can extend its access.`);
+    // Its approver leaving cut it off, and more time would not change that.
+    const [approvedBy] = await tx.db.select({ id: member.id }).from(member).where(and(eq(member.organizationId, tx.tenant.id), eq(member.userId, target.createdByUserId ?? "")));
+    if (!approvedBy) throw conflict(`The person who approved "${target.name}" left the ${product().tenantNoun}. Connect it again instead.`);
+    const accessExpiresAt = addDays(new Date(), lifetimeDays);
+    if (accessExpiresAt <= target.accessExpiresAt) throw invalid(`"${target.name}" already has access for longer than that.`);
+    const [extended] = await tx.db.update(agents).set({ accessExpiresAt }).where(tenantRow(tx, agents, target.id)).returning(agentColumns);
+    await recordEvent(tx, {
+      action: "agent.renewed",
+      entityType: "agent",
+      entityId: target.id,
+      summary: `extended agent "${target.name}" to ${lifetimeDays} day${lifetimeDays === 1 ? "" : "s"} from now`,
+      data: { lifetimeDays, extended: true },
+    });
+    return extended!;
+  });
+});
+
 type RevokeTarget = Pick<Agent, "id" | "parentAgentId" | "createdByUserId">;
 
 /**
@@ -403,10 +449,9 @@ export const revokeAgent = service(AgentRefInput, async (ctx, { agentId }): Prom
       .set({ revokedAt: new Date() })
       .where(and(inTenant(tx, agents), or(eq(agents.id, agentId), eq(agents.parentAgentId, agentId)), isNull(agents.revokedAt)))
       .returning(agentColumns);
-    for (const agent of revoked) {
-      await disableWebhooksOf(tx, agent.id);
-      await revokeTokensOf(tx.db, agent.id);
-    }
+    const ids = revoked.map((agent) => agent.id);
+    await disableWebhooksOf(tx, ids);
+    await revokeTokensOf(tx.db, ids);
     const children = revoked.filter((agent) => agent.id !== agentId);
     await recordEvent(tx, {
       action: "agent.revoked",
@@ -627,7 +672,7 @@ export async function resolveNamedSubagent(db: Db, principal: AgentPrincipal, ra
       .select({ active: count() })
       .from(agents)
       .where(and(inTenant(ctx, agents), eq(agents.parentAgentId, parent.id), isNull(agents.revokedAt)))) as [{ active: number }];
-    if (Number(active) >= MAX_SUBAGENTS) return principal;
+    if (Number(active) >= maxSubagents()) return principal;
     await inTransaction(ctx, async (tx) => {
       const [created] = await tx.db
         .insert(agents)

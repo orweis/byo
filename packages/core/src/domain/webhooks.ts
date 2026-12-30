@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 
 import { appUrl } from "../config";
 import { publicColumns } from "../db/columns";
@@ -388,9 +388,9 @@ export const listWatches = service(ListWatchesInput, async (ctx, { entityType })
 });
 
 /** Revoking an agent stops its webhook at once; the row stays so people can see what it was. */
-export async function disableWebhooksOf(ctx: Ctx, agentId: string): Promise<void> {
+export async function disableWebhooksOf(ctx: Ctx, agentIds: string[]): Promise<void> {
   await ctx.db
     .update(webhooks)
     .set({ status: "disabled", disabledReason: "The agent was revoked." })
-    .where(and(inTenant(ctx, webhooks), eq(webhooks.agentId, agentId)));
+    .where(and(inTenant(ctx, webhooks), inArray(webhooks.agentId, agentIds)));
 }
