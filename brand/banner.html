@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>BYO banner</title>
+<!-- The readme's banner, its diagram (?loop) and the social preview (?social), as render.mjs photographs them. -->
+<link rel="stylesheet" href="../apps/site/node_modules/@fontsource-variable/space-grotesk/index.css">
+<style>
+*{box-sizing:border-box}body{margin:0;background:transparent}
+.b{width:1280px;height:560px;background:#1b3df2;color:#fff;font-family:"Space Grotesk Variable";display:grid;grid-template-columns:520px 1fr;gap:36px;align-items:center;padding:0 52px 0 60px;overflow:hidden;border-radius:24px}
+.social .b{height:640px;border-radius:0}
+.n{display:flex;align-items:center;gap:14px;font-size:30px;font-weight:700}.n img{width:52px;border:2px solid #fff;border-radius:14px}
+h1{font-size:54px;line-height:1.05;letter-spacing:-.025em;font-weight:700;margin:30px 0 22px}p{font-size:23px;line-height:1.4;margin:0;font-weight:500}
+svg{display:block;width:100%}.l{width:1200px;display:none}.loop .l{display:block}.loop .b{display:none}
+</style>
+<div class="b shot"><div><div class="n"><img src="mark.svg" alt="">BYO</div><h1>Your customers already have an agent. Give it a place to work.</h1><p>The open source framework for SaaS where customers bring their own agent.</p></div><div class="d"></div></div>
+<div class="l"></div>
+<script type="module">
+const kind = location.search.slice(1);
+document.body.className = kind;
+document.querySelector(kind === "loop" ? ".l" : ".d").innerHTML = window.ART ?? "";
+if (kind === "loop") {
+  document.querySelector(".b").classList.remove("shot");
+  document.querySelector(".l").classList.add("shot");
+}
+</script>

@@ -76,9 +76,6 @@
     },
     "react": {
       "optional": true
-    },
-    "@vercel/blob": {
-      "optional": true
     }
   }
 }

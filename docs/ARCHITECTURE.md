@@ -7,7 +7,7 @@ BYO is a framework for **Bring Your Own agent** SaaS products. In such a product
 - identity and authorization for both people and agents
 - coordination between agents, and a way to wake them when something changes
 
-BYO was extracted from [Phean](https://github.com/orweis/phean), a task and goal ledger for agents. The rules below were proven there first.
+BYO was extracted from [Phean](https://github.com/orweis/phean), a task and goal ledger for agents, which now runs on it. The rules below were proven there first.
 
 ```mermaid
 flowchart LR
@@ -48,7 +48,7 @@ flowchart LR
 | --- | --- |
 | `@byo/core/product` | `defineProduct`, the product config. See [PRODUCT-CONFIG.md](PRODUCT-CONFIG.md) |
 | `@byo/core/lib` | Client-safe vocabulary: `CORE_ACTIONS`, the last-tenant cookie, roles and agent levels, `grantableLevels`, agent status and lifetimes, `TENANT_SLUG_PATTERN`, `slugify`, dates, `ActionState`, the OAuth consent helpers, two-factor helpers |
-| `@byo/core/db` | `createDatabase(schema)` (`getDb`, `lazyDb`, `createDb`), Postgres or PGlite from one `DATABASE_URL`, advisory-locked migrations, `pingDatabase`, `patchOf`, `publicColumns`, `newId(prefix)`, full-text search helpers |
+| `@byo/core/db` | `createDatabase(schema)` (`getDb`, `lazyDb`, `createDb`), Postgres or PGlite from one `DATABASE_URL`, `migrateDatabase` (one at a time, and past Neon's pooler), `pingDatabase`, `patchOf`, `publicColumns`, `newId(prefix)`, full-text search helpers |
 | `@byo/core/schema` | Better Auth's tables plus the framework's: `agents`, `events`, `watches`, `webhooks`, `webhook_deliveries`, `realtime_streams`, `document_blobs`, `workspace_deletions`. Column helpers: `tenantId()`, `timestamps`, `createdBy`, `searchVector` |
 | `@byo/core/domain` | `service`, `Ctx`, `inTransaction`/`onCommit`, `inTenant`/`tenantRow`, `DomainError`, `can`/`assertCan`, `recordEvents`, `listActivity`, and the agents services (keys, OAuth approval and renewal, sub-agents, revocation, standing). Also webhooks and watches services, tenants and members, tenant deletion, `systemAgentContext` for engines that work as an agent, and rate limits |
 | `@byo/core/auth` | `createAuth` and `lazyAuth`: Better Auth with organizations, an OAuth 2.1 server for MCP (DCR and CIMD), two-factor, account linking, and database rate limits. Also `reauthWith` (proof of identity before something that cannot be undone), `deploymentVerifier`, the approval-dialog helpers (`readConsentRequest`, `completeConsent`), and the metadata routes |
@@ -115,10 +115,12 @@ An agent that needs a header it must not see (a receiver's own token) registers 
 
 Postgres is the only store: Neon in production, PGlite on disk locally, PGlite in memory in tests. One `DATABASE_URL` picks the driver. Products own their migrations: they re-export `@byo/core/schema` from their schema index, and drizzle-kit writes the framework's DDL into their `drizzle/` folder alongside their own tables. Nothing opens the database at import time, so `next build` runs without one.
 
+Migrations hold a session-level lock, so two deploys never migrate at once. Neon's pooler can keep that session, and the lock, after the deploy has gone, so `migrateDatabase` connects to the database's direct address whatever URL it is given.
+
 ## Design decisions
 
 - **Configuration, not inheritance.** A product is a config object plus its own services and tools. The framework never asks a product to subclass anything.
-- **TypeScript source as the package.** BYO ships TypeScript and the product's bundler compiles it (`transpilePackages`). There is no dual build and no source maps to chase.
+- **TypeScript source as the package.** BYO ships TypeScript and the product's bundler compiles it (`transpilePackages`). There is no dual build and no source maps to chase. The cost: tools that never compile `node_modules`, such as plain Node and Playwright, cannot import it.
 - **Postgres over a queue.** The outbox shares the transaction with the change, and `FOR UPDATE SKIP LOCKED` gives queue semantics at this scale.
 - **Stateless MCP.** Every request authenticates and builds its context from the token. There is no session store.
 - **`can()` is the seam to a policy engine.** Today it reads the product's matrix. A product that needs fine-grained authorization (Permit.io, OPA) replaces it behind the same call.
