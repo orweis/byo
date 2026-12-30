@@ -33,6 +33,20 @@ export function postgresConnectionString(url: string): string {
   return parsed.toString();
 }
 
+/**
+ * The database's own address, for migrations. Neon's URLs usually go through its pooler
+ * (`<endpoint>-pooler.<region>.aws.neon.tech`), which runs each transaction on whichever server
+ * connection is free, so a session-level lock can stay behind on a pooled connection after its owner
+ * has gone, and the next migration waits for it. Other databases' URLs are returned as they are.
+ */
+export function directDatabaseUrl(url: string): string {
+  if (!isPostgresUrl(url)) return url;
+  const parsed = new URL(url);
+  if (!parsed.hostname.endsWith(".neon.tech")) return url;
+  parsed.hostname = parsed.hostname.replace(/^([^.]+)-pooler\./, "$1.");
+  return parsed.toString();
+}
+
 export function pgliteDataDir(url: string): string | undefined {
   const target = url.replace(/^pglite:/, "");
   return target === "memory" ? undefined : target;
