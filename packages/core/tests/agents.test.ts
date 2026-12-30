@@ -1,8 +1,9 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { authenticateAgentToken, createSubagent, resolveNamedSubagent, revokeAgent, agentContext, approveAgent, approveAgentThen, assertCanTransferClaims, findReconnectableAgent, listOwnAgents, noteToolCall, resolveOAuthAgent, listAgents, systemAgentContext } from "../src/domain/agents";
-import { member } from "../src/schema";
+import { authenticateAgentToken, createSubagent, resolveNamedSubagent, revokeAgent, agentContext, approveAgent, approveAgentThen, canExtend, extendAgent, createAgent, DEFAULT_MAX_SUBAGENTS, assertCanTransferClaims, findReconnectableAgent, listOwnAgents, noteToolCall, resolveOAuthAgent, listAgents, systemAgentContext } from "../src/domain/agents";
+import { product } from "../src/product";
+import { agents, events, member } from "../src/schema";
 import { addMember, asUser, seedUser, seedWorkspace, type SeededTenant, type TestDb } from "../src/testing";
 import { notesDb } from "./support";
 
@@ -115,6 +116,96 @@ describe("reconnecting", () => {
     const person = await seedUser(test.db, "Lou");
     await addMember(test.db, ws.tenant, person, "member");
     await expect(assertCanTransferClaims(asUser(test.db, ws.tenant, person, "member"), one, two)).rejects.toMatchObject({ code: "forbidden" });
+  });
+});
+
+describe("extending access", () => {
+  const terms = { level: "write", lifetimeDays: 7, oauthClientId: "c" } as const;
+  const DAY = 24 * 60 * 60 * 1000;
+  const join = async (name: string, role: "admin" | "member") => {
+    const person = await seedUser(test.db, name);
+    await addMember(test.db, ws.tenant, person, role);
+    return { person, ctx: asUser(test.db, ws.tenant, person, role) };
+  };
+
+  it("moves the end and leaves the connection alone", async () => {
+    const { agent } = await approveAgent(ws.human, { name: "Laptop", ...terms });
+    const before = Date.now();
+    const extended = await extendAgent(ws.human, { agentId: agent.id, lifetimeDays: 90 });
+    expect(extended).toMatchObject({ id: agent.id, accessLevel: "write", oauthClientId: "c", tokensNotBefore: null });
+    expect(extended.accessExpiresAt!.getTime()).toBeGreaterThanOrEqual(before + 90 * DAY);
+    expect(extended.accessExpiresAt!.getTime()).toBeLessThanOrEqual(Date.now() + 90 * DAY);
+    // A token issued before the extension still works.
+    expect(await resolveOAuthAgent(test.db, agent.id, { issuedAt: before / 1000, clientId: "c" })).not.toBeNull();
+    const logged = await test.db.select().from(events).where(eq(events.entityId, agent.id));
+    expect(logged.at(-1)).toMatchObject({ action: "agent.renewed", data: { lifetimeDays: 90, extended: true } });
+  });
+
+  it("brings back an agent whose access ended, and its sub-agents", async () => {
+    const { agent } = await approveAgent(ws.human, { name: "Laptop", ...terms });
+    const { token } = await createSubagent(agentContext(test.db, (await resolveOAuthAgent(test.db, agent.id))!), { name: "Helper" });
+    await test.db.update(agents).set({ accessExpiresAt: new Date(Date.now() - DAY) }).where(eq(agents.id, agent.id));
+    expect(await authenticateAgentToken(test.db, token)).toBeNull();
+    await extendAgent(ws.human, { agentId: agent.id, lifetimeDays: 1 });
+    expect(await resolveOAuthAgent(test.db, agent.id)).not.toBeNull();
+    expect(await authenticateAgentToken(test.db, token)).not.toBeNull();
+  });
+
+  it("never shortens access, and takes only the lifetimes an approval can have", async () => {
+    const { agent } = await approveAgent(ws.human, { name: "Laptop", ...terms, lifetimeDays: 90 });
+    await expect(extendAgent(ws.human, { agentId: agent.id, lifetimeDays: 30 })).rejects.toMatchObject({ code: "invalid" });
+    await expect(extendAgent(ws.human, { agentId: agent.id, lifetimeDays: 5000 as 365 })).rejects.toMatchObject({ code: "invalid" });
+  });
+
+  it("is for its approver and those who manage agents, never an agent", async () => {
+    const mia = await join("Mia", "member");
+    const lee = await join("Lee", "member");
+    const kim = await join("Kim", "admin");
+    const { agent } = await approveAgent(mia.ctx, { name: "Laptop", ...terms });
+    const lead = (await approveAgent(ws.human, { name: "Lead", ...terms, level: "admin" })).agent;
+    const admin = agentContext(test.db, (await resolveOAuthAgent(test.db, lead.id))!);
+    for (const ctx of [lee.ctx, admin, agentContext(test.db, (await resolveOAuthAgent(test.db, agent.id))!)]) {
+      expect(canExtend(ctx.actor, agent)).toBe(false);
+      await expect(extendAgent(ctx, { agentId: agent.id, lifetimeDays: 30 })).rejects.toMatchObject({ code: "forbidden" });
+    }
+    await extendAgent(mia.ctx, { agentId: agent.id, lifetimeDays: 30 });
+    await extendAgent(kim.ctx, { agentId: agent.id, lifetimeDays: 90 });
+    // More time does not stand in for an approver who left.
+    await test.db.delete(member).where(eq(member.userId, mia.person.id));
+    await expect(extendAgent(kim.ctx, { agentId: agent.id, lifetimeDays: 365 })).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("refuses keys, sub-agents, revoked agents and other tenants' agents", async () => {
+    const { agent } = await approveAgent(ws.human, { name: "Laptop", ...terms });
+    const { agent: sub } = await createAgent(ws.human, { name: "Helper", parentAgentId: agent.id });
+    const other = await seedWorkspace(test.db);
+    const extend = (ctx: typeof ws.human, agentId: string) => extendAgent(ctx, { agentId, lifetimeDays: 30 });
+    await expect(extend(ws.human, ws.scout.agentId)).rejects.toMatchObject({ code: "invalid" });
+    await expect(extend(ws.human, sub.id)).rejects.toMatchObject({ code: "invalid" });
+    await expect(extend(other.human, agent.id)).rejects.toMatchObject({ code: "not_found" });
+    await revokeAgent(ws.human, { agentId: agent.id });
+    await expect(extend(ws.human, agent.id)).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
+describe("the sub-agent limit", () => {
+  it("is 20 unless the product sets another, for issued and detected ones alike", async () => {
+    const config = product();
+    const before = config.agents;
+    const fill = (from: number, to: number) => Promise.all(Array.from({ length: to - from }, (_, i) => createSubagent(ws.scout.ctx, { name: `Worker ${from + i}` })));
+    try {
+      config.agents = undefined;
+      await fill(0, DEFAULT_MAX_SUBAGENTS);
+      await expect(createSubagent(ws.scout.ctx, { name: "Extra" })).rejects.toMatchObject({ code: "conflict" });
+      config.agents = { maxSubagents: 22 };
+      await createSubagent(ws.scout.ctx, { name: "Extra" });
+      const principal = (await authenticateAgentToken(test.db, ws.scout.token))!;
+      expect((await resolveNamedSubagent(test.db, principal, "Named"))?.agent.name).toBe("Named");
+      // At the limit a new name acts as the agent itself.
+      expect((await resolveNamedSubagent(test.db, principal, "One more"))?.agent.id).toBe(ws.scout.agentId);
+    } finally {
+      config.agents = before;
+    }
   });
 });
 

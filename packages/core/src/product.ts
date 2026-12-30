@@ -107,7 +107,7 @@ export interface ProductConfig<A extends string = string> {
   /** Messages for refusals, by action, so an agent learns what to do instead. */
   denials?: Partial<Record<A, string>>;
   events: EventRouting;
-  /** Work agents hold, for the approval dialog and for handing it over. */
+  /** The work agents hold, for the approval dialog and for handing it over, and how many sub-agents each may run. */
   agents?: AgentWork;
   /** One-time invites that an agent can connect through; without it there are no join addresses. */
   invites?: McpInvites;
@@ -125,6 +125,8 @@ export interface AgentWork {
    * top-level agent. Agents with none may be left out.
    */
   openClaims?: (ctx: import("./domain/context").Ctx, agentIds: readonly string[]) => Promise<ReadonlyMap<string, number>>;
+  /** Sub-agents one agent may run at once: 20 unless set. */
+  maxSubagents?: number;
 }
 
 /**

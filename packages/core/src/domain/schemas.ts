@@ -31,6 +31,8 @@ export const ApproveAgentInput = z.object({
 });
 /** Reconnects one of the approver's own agents, chosen by id, whatever the client calls itself. */
 export const ReconnectAgentInput = ApproveAgentInput.omit({ name: true }).extend({ agentId: z.string().trim().min(1).max(CORE_LIMITS.name) });
+/** Gives an agent more time without signing in again: `lifetimeDays` from now, one of the lifetimes an approval can have. */
+export const ExtendAgentInput = ApproveAgentInput.pick({ lifetimeDays: true }).extend({ agentId: z.string().trim().min(1).max(CORE_LIMITS.name) });
 export const AgentRefInput = z.object({ agentId: z.string().trim().min(1) });
 export const CreateSubagentInput = z.object({
   name: Name,

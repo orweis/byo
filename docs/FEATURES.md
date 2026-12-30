@@ -25,10 +25,11 @@ BYO was extracted from Phean, which runs on it in production. The names in `code
 | OAuth 2.1 for MCP | The client needs only the URL. It registers itself (DCR or CIMD) and uses PKCE | `authRouteHandler`, `deploymentVerifier` |
 | Approval | A person picks a name, a tenant, a level and a lifetime of 1 to 365 days. There is no "never" | `readConsentRequest`, `approveAgentThen`, `completeConsent` |
 | Reconnecting | Picking an existing agent keeps its history, and the dialog shows the work it holds | `listOwnAgents`, `agents.openClaims` |
+| Extending | The approver, or an owner or admin, gives an agent more time without signing in again. Its connection stays as it is | `extendAgent`, `canExtend` |
 | Levels | Read, Write and Admin. An agent acts at the lowest of its own level, what its approver may grant today, and its parent's | `grantableLevels`, `resolvePrincipal` |
 | Fixed keys | For bots that cannot open a browser. Shown once, stored as a hash | `createAgent` |
 | Revoking | Takes effect on the next request, for the agent and its sub-agents. So does the approver leaving the tenant | `revokeAgent`, `liveAgent` |
-| Sub-agents | With a key of their own, or sharing the parent's and naming themselves by header, by `?agent=` or per call | `createSubagent`, `actingAs` |
+| Sub-agents | With a key of their own, or sharing the parent's and naming themselves by header, by `?agent=` or per call. 20 at once for each agent, unless the product sets another limit | `createSubagent`, `actingAs` |
 | Join addresses | Connecting and accepting an invite in one step, for a product with invites | `invites`, `joinResourceMetadata` |
 | Engines | Your own code acting as an agent of the tenant, in the same log | `systemAgentContext` |
 
